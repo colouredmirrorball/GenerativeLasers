@@ -41,7 +41,7 @@ public class UIBuilder
 
         int tabHeight = 64;
         cp5.setTabEventsActive(true);
-        cp5.setColorBackground(parent.getUiConfig().getBackgroundColor());
+        cp5.setColorBackground(parent.getUiConfig().getIdleColor());
         cp5.setColorForeground(parent.getUiConfig().getForegroundColor());
         cp5.setColorActive(parent.getUiConfig().getActiveColor());
         cp5.setColorCaptionLabel(parent.getUiConfig().getFontColor());
@@ -60,12 +60,12 @@ public class UIBuilder
         configureAboutTab(cp5, gui, parent, tabHeight);
 
         positions.put(cp5.addButton("Undo").addCallback(listener -> parent.doAction(parent::undo)).setImages(
-                             parent.getIcons("undo", 64, 64, parent.getUiConfig().getBackgroundColor(),
+                             parent.getIcons("undo", 64, 64, parent.getUiConfig().getIdleColor(),
                                  parent.getUiConfig().getForegroundColor(), parent.getUiConfig().getActiveColor())).moveTo(global)
 
                          .setWidth(64).setHeight(64), upperRight(84, 10));
         positions.put(cp5.addButton("Redo").addCallback(listener -> parent.doAction(parent::redo)).setImages(
-                             parent.getIcons("redo", 64, 64, parent.getUiConfig().getBackgroundColor(),
+                             parent.getIcons("redo", 64, 64, parent.getUiConfig().getIdleColor(),
                                  parent.getUiConfig().getForegroundColor(), parent.getUiConfig().getActiveColor())).moveTo(global)
                          .setWidth(64).setHeight(64), upperRight(10, 10));
 
@@ -141,7 +141,7 @@ public class UIBuilder
         // Add multiline descriptive text
         Textarea aboutText = controlP5.addTextarea("AboutText").setPosition(40, 100).setSize(parent.width - 40, 420)
                                       .setFont(parent.createFont("Arial", 18)).setLineHeight(24).setColor(
-                parent.getUiConfig().getFontColor()).setColorBackground(parent.getUiConfig().getBackgroundColor())
+                parent.getUiConfig().getFontColor()).setColorBackground(parent.getUiConfig().getIdleColor())
                                       .setColorForeground(parent.getUiConfig().getForegroundColor()).setText("""
                 Generative Lasers - LiveControl
                 

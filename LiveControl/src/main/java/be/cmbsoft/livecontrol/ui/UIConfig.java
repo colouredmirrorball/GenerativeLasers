@@ -5,6 +5,7 @@ import be.cmbsoft.livecontrol.LiveControl;
 public class UIConfig
 {
     private final int backgroundColor;
+    private final int idleColor;
     private final int foregroundColor;
     private final int activeColor;
     private final int fontColor;
@@ -12,7 +13,8 @@ public class UIConfig
 
     public UIConfig(LiveControl liveControl)
     {
-        backgroundColor = liveControl.color(40, 40, 40);
+        backgroundColor = liveControl.color(20, 20, 20);
+        idleColor = liveControl.color(40, 40, 40);
         foregroundColor = liveControl.color(50, 70, 128);
         activeColor = liveControl.color(80, 128, 208);
         fontColor = liveControl.color(200, 200, 255);
@@ -24,9 +26,9 @@ public class UIConfig
         return activeColor;
     }
 
-    public int getBackgroundColor()
+    public int getIdleColor()
     {
-        return backgroundColor;
+        return idleColor;
     }
 
     public int getFontColor()
@@ -42,6 +44,11 @@ public class UIConfig
     public int getMouseOverColor()
     {
         return mouseOverColor;
+    }
+
+    public int getBackgroundColor()
+    {
+        return backgroundColor;
     }
 
 }

@@ -65,7 +65,6 @@ import processing.core.PVector;
 
 import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
 import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
-import static be.cmbsoft.ildaviewer.IldaViewer.setStateFromPApplet;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 
 public class LiveControl extends PApplet implements GUIContainer, EffectConfiguratorContainer
@@ -107,6 +106,12 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final ProgramState                    oscState;
     public        PGraphics                       previousIcon;
     public        PGraphics                       nextIcon;
+    private PGraphics oscillabstractViewport;
+    private int       oscX       = 250;
+    private int       oscY       = 100;
+    private int       oscWidth   = 500;
+    private int       oscHeight  = 500;
+    private int       oscPadding = 10;
 
     //UI
     private ControlP5                                               controlP5;
@@ -186,13 +191,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         exception.printStackTrace();
     }
 
-    public static void main(String[] passedArgs)
-    {
-        String[]    appletArgs  = new String[]{LiveControl.class.getPackageName()};
-        LiveControl liveControl = new LiveControl();
-        PApplet.runSketch(appletArgs, liveControl);
-    }
-
     private SourceWrapper getSourceWrapperFromSettings(Integer i)
     {
         List<SourceSettings> sources = settings.getSources();
@@ -220,6 +218,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private Function<Integer, LaserOutputWrapper> getOutputProvider()
     {
         return i -> i >= outputs.size() ? DUMMY_OUTPUT : outputs.values().stream().distinct().skip(i).iterator().next();
+    }
+
+    public static void main(String[] passedArgs)
+    {
+        String[]    appletArgs  = new String[]{LiveControl.class.getPackageName()};
+        LiveControl liveControl = new LiveControl();
+        PApplet.runSketch(appletArgs, liveControl);
     }
 
     @Override
@@ -271,7 +276,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
         controlP5 = new ControlP5(this, getFont(36));
         uiConfig = new UIConfig(this);
-        network = shapeToPGraphic(44, 44, uiConfig.getBackgroundColor(), uiConfig.getForegroundColor(),
+        network = shapeToPGraphic(44, 44, uiConfig.getIdleColor(), uiConfig.getForegroundColor(),
             loadIconShape("network").orElse(new PShape()));
         nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
             loadIconShape("next").orElse(new PShape()));
@@ -282,19 +287,21 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         prevHeight = height;
         activateTab(UIBuilder.Tab.DEFAULT);
         matrix.enable(0, 4);
-
+        sizeOscillabstractPanel();
+        hint(ENABLE_DEPTH_TEST);
     }
 
     @Override
     public void draw()
     {
         updateProgramState();
-        background(0);
+        background(uiConfig.getBackgroundColor());
         if (prevWidth != width || prevHeight != height)
         {
             prevWidth = width;
             prevHeight = height;
             updateUIPositions();
+            sizeOscillabstractPanel();
         }
 
         processLasers();
@@ -315,11 +322,26 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         textFont(getFont(12));
         fill(255);
         text("FPS: " + (int) frameRate, width - 210, 10);
+
+        text(mouseX + ", " + mouseX, mouseX + 30, mouseY);
+        text(oscState.getMouseX() + ", " + oscState.getMouseY(), mouseX + 30, mouseY + 30);
     }
 
     private void updateProgramState()
     {
-        setStateFromPApplet(oscState, this);
+        oscState.setMousePressed(mousePressed && mouseInOscWorkspace());
+        oscState.setMouseButton(mouseButton);
+        oscState.setMouseX(mouseX);
+        oscState.setMouseY(mouseY);
+        oscState.setFrameCount(frameCount);
+        oscState.setWidth(oscWidth);
+        oscState.setHeight(oscHeight);
+        oscState.setKeyPressed(keyPressed);
+        oscState.setPressedKey(key);
+        oscState.setPressedKeyCode(keyCode);
+        oscState.setpMouseX(pmouseX);
+        oscState.setpMouseY(pmouseY);
+        oscState.setFrameRate(frameRate);
     }
 
     public void updateUIPositions()
@@ -356,7 +378,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         {
             stroke(uiConfig.getForegroundColor());
             strokeWeight(2);
-            fill(uiConfig.getBackgroundColor());
+            fill(uiConfig.getIdleColor());
             rect(x, y, w, h, 10);
             fill(uiConfig.getFontColor());
             text(detectedDevice.getMac(), x + 60, y + 20, w - 70, h);
@@ -430,7 +452,12 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     private void drawOscillabstract()
     {
+        hint(DISABLE_DEPTH_MASK);
+        fill(0);
+        noStroke();
+        rect(oscX, oscY, oscWidth, oscHeight);
         oscillabstract.update(oscState, this.g);
+        image(oscillabstractViewport, 0, 0);
     }
 
     private void drawSettings()
@@ -443,6 +470,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     }
 
+    private boolean mouseInOscWorkspace()
+    {
+        return mouseX >= oscX && mouseX <= oscX + oscWidth && mouseY >= oscY && mouseY <= oscY + oscHeight;
+    }
+
     public boolean isMouseOver(int x, int y, int x2, int y2)
     {
         return mouseX >= x && mouseX <= x2 && mouseY >= y && mouseY <= y2;
@@ -453,21 +485,12 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return new PVector(map(mouseX, x, x + w, -1, 1), map(mouseY, y, y + h, -1, 1));
     }
 
-    @Override
-    public void mousePressed()
+    private void persistBounds(LaserOutput laser, Bounds existingBounds)
     {
-        updateProgramState();
-
-        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT)
+        if (laser instanceof EtherdreamOutput etherdream)
         {
-            try
-            {
-                oscillabstract.mousePressed(oscState);
-            }
-            catch (Exception e)
-            {
-                error("Error when processing mouse press in Oscillabstract workspace!", e);
-            }
+            settings.getEtherdreamOutputs().stream().filter(output -> output.getAlias().equals(etherdream.getAlias()))
+                    .forEach(output -> output.setBounds(existingBounds));
         }
     }
 
@@ -613,11 +636,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         settings.getMidiMap().put(new ChannelAndNote(0, 64), "Beam three");
     }
 
-    private Workspace createDefaultWorkspace()
-    {
-        return Oscillabstract.createDefaultWorkspace(oscState);
-    }
-
     private @NotNull PGraphics shapeToPGraphic(int width, int height, int backgroundColor, int foregroundColor,
         PShape shape)
     {
@@ -648,21 +666,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    private void persistBounds(LaserOutput laser, Bounds existingBounds)
-    {
-        if (laser instanceof EtherdreamOutput etherdream)
-        {
-            settings.getEtherdreamOutputs().stream().filter(output -> output.getAlias().equals(etherdream.getAlias()))
-                    .forEach(output -> output.setBounds(existingBounds));
-        }
-    }
-
-    public void activateUITab(UIBuilder.Tab tab)
-    {
-        controlP5.getTab(StringUtils.capitalize(tab.name().toLowerCase())).bringToFront();
-        activateTab(tab);
-    }
-
     public void activateTab(UIBuilder.Tab tab)
     {
         this.activeTab = tab;
@@ -672,12 +675,58 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
+    @Override
+    public void mousePressed()
+    {
+        updateProgramState();
+
+        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace())
+        {
+            try
+            {
+                oscillabstract.mousePressed(oscState);
+            }
+            catch (Exception e)
+            {
+                error("Error when processing mouse press in Oscillabstract workspace!", e);
+            }
+        }
+    }
+
+    private void sizeOscillabstractPanel()
+    {
+        oscWidth = width - oscX - oscPadding;
+        oscHeight = height - oscY - oscPadding;
+
+        oscillabstractViewport = createGraphics(width, height);
+        oscillabstractViewport.beginDraw();
+        oscillabstractViewport.fill(uiConfig.getBackgroundColor(), 255);
+        oscillabstractViewport.noStroke();
+        oscillabstractViewport.rect(0, 0, width, oscY);
+        oscillabstractViewport.rect(0, oscY + oscHeight, width, height - oscY - oscHeight);
+        oscillabstractViewport.rect(0, oscY, oscX, oscHeight);
+        oscillabstractViewport.rect(oscX + oscWidth, oscY, width - oscX - oscWidth, oscHeight);
+        oscillabstractViewport.endDraw();
+
+    }
+
+    private Workspace createDefaultWorkspace()
+    {
+        return Oscillabstract.createDefaultWorkspace(oscState);
+    }
+
     private void initOscillabstract()
     {
         workspaceButtons.clear();
         oscillabstract.getWorkspaces().forEach(workspace -> workspaceButtons.addElement(gui.addButton(
             workspace.getName()).setTitle(workspace.getName()).setPressAction(
             () -> oscillabstract.activateWorkspace(workspace)).setSize(200, 50)));
+    }
+
+    public void activateUITab(UIBuilder.Tab tab)
+    {
+        controlP5.getTab(StringUtils.capitalize(tab.name().toLowerCase())).bringToFront();
+        activateTab(tab);
     }
 
     public void addOutput(String id)
@@ -756,7 +805,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     @Override
     public int getGuiFillColor()
     {
-        return uiConfig.getBackgroundColor();
+        return uiConfig.getIdleColor();
     }
 
     @Override
