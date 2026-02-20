@@ -322,9 +322,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         textFont(getFont(12));
         fill(255);
         text("FPS: " + (int) frameRate, width - 210, 10);
-
-        text(mouseX + ", " + mouseX, mouseX + 30, mouseY);
-        text(oscState.getMouseX() + ", " + oscState.getMouseY(), mouseX + 30, mouseY + 30);
     }
 
     private void updateProgramState()
