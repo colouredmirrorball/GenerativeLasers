@@ -62,6 +62,7 @@ import processing.core.PGraphics;
 import processing.core.PImage;
 import processing.core.PShape;
 import processing.core.PVector;
+import sojamo.drop.SDrop;
 
 import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
 import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
@@ -102,16 +103,16 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final EffectConfigurator              effectConfigurator;
     private final Map<String, Parameter>          parameterMap   = new HashMap<>();
     private final MidiDeviceContainer             midiContainer;
-    private final Oscillabstract                  oscillabstract;
     private final ProgramState                    oscState;
     public        PGraphics                       previousIcon;
     public        PGraphics                       nextIcon;
-    private PGraphics oscillabstractViewport;
-    private int       oscX       = 250;
-    private int       oscY       = 100;
-    private int       oscWidth   = 500;
-    private int       oscHeight  = 500;
-    private int       oscPadding = 10;
+    private Oscillabstract oscillabstract;
+    private PGraphics      oscillabstractViewport;
+    private int            oscX       = 250;
+    private int            oscY       = 100;
+    private int            oscWidth   = 500;
+    private int            oscHeight  = 500;
+    private int            oscPadding = 10;
 
     //UI
     private ControlP5                                               controlP5;
@@ -127,6 +128,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private Map<ControllerInterface<?>, AnchoredPositionCalculator> uiPositions;
 
     // I/O
+    private SDrop drop;
     private AudioProcessor  audioProcessor;
     private PImage          network;
     private GuiLinearLayout workspaceButtons;
@@ -165,8 +167,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         optimisationSettings.setMaxDistBlank(2);
         oscState = new ProgramState();
         oscState.setSettings(getDefaultSettings());
-        initialiseState(oscState, this, "Arial");
-        oscillabstract = new Oscillabstract(oscState);
+
+
         matrix = new Matrix(this::getSourceWrapperFromSettings, getOutputProvider(), optimisationSettings);
         effectConfigurator = new EffectConfigurator(this);
         midiContainer = new MidiDeviceContainer();
@@ -254,6 +256,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void setup()
     {
         surface.setResizable(true);
+
+        drop = new SDrop(this);
+        initialiseState(oscState, this, "Arial", drop);
+        oscillabstract = new Oscillabstract(oscState);
 
         for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
         {
@@ -482,12 +488,21 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return new PVector(map(mouseX, x, x + w, -1, 1), map(mouseY, y, y + h, -1, 1));
     }
 
-    private void persistBounds(LaserOutput laser, Bounds existingBounds)
+    @Override
+    public void mousePressed()
     {
-        if (laser instanceof EtherdreamOutput etherdream)
+        updateProgramState();
+
+        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace())
         {
-            settings.getEtherdreamOutputs().stream().filter(output -> output.getAlias().equals(etherdream.getAlias()))
-                    .forEach(output -> output.setBounds(existingBounds));
+            try
+            {
+                oscillabstract.mousePressed(oscState);
+            }
+            catch (Exception e)
+            {
+                error("Error when processing mouse press in Oscillabstract workspace!", e);
+            }
         }
     }
 
@@ -672,24 +687,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    @Override
-    public void mousePressed()
-    {
-        updateProgramState();
-
-        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace())
-        {
-            try
-            {
-                oscillabstract.mousePressed(oscState);
-            }
-            catch (Exception e)
-            {
-                error("Error when processing mouse press in Oscillabstract workspace!", e);
-            }
-        }
-    }
-
     private void sizeOscillabstractPanel()
     {
         oscWidth = width - oscX - oscPadding;
@@ -705,6 +702,19 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         oscillabstractViewport.rect(oscX + oscWidth, oscY, width - oscX - oscWidth, oscHeight);
         oscillabstractViewport.endDraw();
 
+        oscState.setX(oscX);
+        oscState.setY(oscY);
+        oscState.setWidth(oscWidth);
+        oscState.setHeight(oscHeight);
+    }
+
+    private void persistBounds(LaserOutput laser, Bounds existingBounds)
+    {
+        if (laser instanceof EtherdreamOutput etherdream)
+        {
+            settings.getEtherdreamOutputs().stream().filter(output -> output.getAlias().equals(etherdream.getAlias()))
+                    .forEach(output -> output.setBounds(existingBounds));
+        }
     }
 
     private Workspace createDefaultWorkspace()
