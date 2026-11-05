@@ -7,14 +7,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Function;
-
-import org.apache.commons.collections4.queue.CircularFifoQueue;
-import org.jetbrains.annotations.NotNull;
 
 import be.cmbsoft.ilda.IldaPoint;
 import be.cmbsoft.ilda.OptimisationSettings;
+import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
+import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
 import be.cmbsoft.ildaviewer.ProgramState;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
@@ -28,6 +29,7 @@ import be.cmbsoft.laseroutput.etherdream.EtherdreamSource;
 import be.cmbsoft.laseroutput.etherdream.EtherdreamStatus;
 import be.cmbsoft.livecontrol.actions.IAction;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
+import be.cmbsoft.livecontrol.actions.ReplaceSourceAction;
 import be.cmbsoft.livecontrol.actions.UndoableAction;
 import be.cmbsoft.livecontrol.chase.Chaser;
 import be.cmbsoft.livecontrol.fx.EffectConfigurator;
@@ -48,13 +50,17 @@ import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
+import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
+import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 import be.cmbsoft.livecontrol.ui.UIConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import controlP5.ControlEvent;
 import controlP5.ControlP5;
 import controlP5.ControllerInterface;
+import org.apache.commons.collections4.queue.CircularFifoQueue;
+import org.jetbrains.annotations.NotNull;
 import processing.core.PApplet;
 import processing.core.PFont;
 import processing.core.PGraphics;
@@ -62,10 +68,6 @@ import processing.core.PImage;
 import processing.core.PShape;
 import processing.core.PVector;
 import sojamo.drop.SDrop;
-
-import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
-import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
-import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 
 public class LiveControl extends PApplet implements GUIContainer, EffectConfiguratorContainer
 {
@@ -107,11 +109,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public        PGraphics                       nextIcon;
     private Oscillabstract oscillabstract;
     private PGraphics      oscillabstractViewport;
-    private int            oscX       = 250;
-    private int            oscY       = 100;
+    private final int            oscX       = 250;
+    private final int            oscY       = 100;
     private int            oscWidth   = 500;
     private int            oscHeight  = 500;
-    private int            oscPadding = 10;
+    private final int            oscPadding = 10;
 
     //UI
     private ControlP5                                               controlP5;
@@ -131,6 +133,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private AudioProcessor  audioProcessor;
     private PImage          network;
     private GuiLinearLayout workspaceButtons;
+    // Work handed over from other threads (e.g. file chooser callbacks), run at the start of the next frame
+    private final Queue<Runnable> drawThreadTasks = new ConcurrentLinkedQueue<>();
+    private SourceSelectionDialog sourceSelectionDialog;
+    private volatile int pendingIldaFolderRow = -1;
 
     public LiveControl()
     {
@@ -288,6 +294,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
             loadIconShape("previous").orElse(new PShape()));
         buildUI(controlP5, gui, this);
+        sourceSelectionDialog = new SourceSelectionDialog(this);
         prevWidth = width;
         prevHeight = height;
         activateTab(UIBuilder.Tab.DEFAULT);
@@ -300,6 +307,15 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void draw()
     {
         updateProgramState();
+        Runnable task;
+        while ((task = drawThreadTasks.poll()) != null) {
+            task.run();
+        }
+        // While the source selection dialog is open, hide the click from everything underneath it
+        boolean dialogClick = sourceSelectionDialog.isOpen() && mouseClicked;
+        if (dialogClick) {
+            mouseClicked = false;
+        }
         background(uiConfig.getBackgroundColor());
         if (prevWidth != width || prevHeight != height)
         {
@@ -320,6 +336,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             case ABOUT -> drawAbout();
         }
         gui.update();
+        // Only a click that happened while the dialog was already open reaches it; this keeps the click that opened
+        // it from immediately counting as a click outside the panel.
+        mouseClicked = dialogClick;
+        sourceSelectionDialog.draw(g);
         mouseClicked = false;
         mouseReleased = false;
         mouseDragged = false;
@@ -537,6 +557,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     {
         if (key == ESC)
         {
+            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
+            if (sourceSelectionDialog != null) {
+                sourceSelectionDialog.close();
+            }
             outputs.values().forEach(LaserOutputWrapper::halt);
             //TODO: maybe also consider disabling all active effects and sources
             key = 0;
@@ -679,6 +703,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     public void activateTab(UIBuilder.Tab tab)
     {
+        if (sourceSelectionDialog != null) {
+            sourceSelectionDialog.close();
+        }
         this.activeTab = tab;
         if (tab == UIBuilder.Tab.OSCILLABSTRACT)
         {
@@ -1015,9 +1042,49 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     public void modifySource(int index)
     {
-        // TODO: this should provide an UI to select a new source type instead
-        SourceWrapper sourceWrapper = matrix.getSource(index);
-        sourceWrapper.edit();
+        sourceSelectionDialog.open(index);
+    }
+
+    public Matrix getLaserMatrix() {
+        return matrix;
+    }
+
+    /**
+     * Replaces the source of a matrix row with a fresh source of the given type (undoable). For an
+     * ILDA folder
+     * player, a folder chooser is shown first and the source is only replaced once a folder was
+     * picked.
+     */
+    public void replaceSource(int row, SourceSelectionDialog.SourceType type) {
+        switch (type) {
+            case ILDA_FOLDER -> {
+                pendingIldaFolderRow = row;
+                selectFolder("Select a folder with ILDA files", "ildaFolderSelected", null, this);
+            }
+            case AUDIO -> applySource(row, new AudioEffectsSourceWrapper(this));
+            case BEAMS -> applySource(row, new BeamSourceWrapper(this));
+            case OSCILLABSTRACT ->
+                applySource(row, new OscillabstractSourceWrapper(this).setSettings(
+                    new OscillabstractSourceWrapper.OscillabstractSourceSettings(
+                        List.of(createDefaultWorkspace()))));
+            case EMPTY -> applySource(row, new EmptySourceWrapper());
+        }
+    }
+
+    // Reflexive usage by Processing's selectFolder(); runs on another thread, so hand the work to the draw thread
+    public void ildaFolderSelected(File folder) {
+        int row = pendingIldaFolderRow;
+        pendingIldaFolderRow = -1;
+        if (folder == null || row < 0) {
+            return; // Chooser was cancelled
+        }
+        drawThreadTasks.add(
+            () -> applySource(row, new IldaFolderPlayerSourceWrapper(folder, this)));
+    }
+
+    private void applySource(int row, SourceWrapper source) {
+        source.next(); // Load a first frame, so the new source is visible straight away
+        doAction(new ReplaceSourceAction(matrix, row, source));
     }
 
 }

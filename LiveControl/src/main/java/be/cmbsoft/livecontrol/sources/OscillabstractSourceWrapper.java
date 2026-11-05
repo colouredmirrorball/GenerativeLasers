@@ -65,6 +65,11 @@ public class OscillabstractSourceWrapper extends SourceWrapper
     }
 
     @Override
+    public boolean isEditable() {
+        return true;
+    }
+
+    @Override
     public void mouseClicked()
     {
         parent.activateUITab(UIBuilder.Tab.OSCILLABSTRACT);

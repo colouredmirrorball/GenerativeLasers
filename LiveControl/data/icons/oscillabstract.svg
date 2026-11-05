@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+    <!-- Thick sine wave: Oscillabstract source -->
+    <path
+        d="M16 232 C96 72 176 72 256 232 C336 392 416 392 496 232 L496 296 C416 456 336 456 256 296 C176 136 96 136 16 296 Z"/>
+</svg>

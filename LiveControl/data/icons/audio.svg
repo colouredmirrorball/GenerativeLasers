@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+    <!-- Equaliser bars: audio effects source -->
+    <rect x="40" y="272" width="56" height="200"/>
+    <rect x="128" y="152" width="56" height="320"/>
+    <rect x="216" y="40" width="56" height="432"/>
+    <rect x="304" y="200" width="56" height="272"/>
+    <rect x="392" y="312" width="56" height="160"/>
+</svg>

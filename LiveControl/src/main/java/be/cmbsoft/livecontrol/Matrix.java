@@ -11,6 +11,7 @@ import be.cmbsoft.ilda.IldaFrame;
 import be.cmbsoft.ilda.IldaPoint;
 import be.cmbsoft.ilda.OptimisationSettings;
 import be.cmbsoft.ilda.Optimiser;
+import static be.cmbsoft.livecontrol.LiveControl.log;
 import be.cmbsoft.livecontrol.chase.ChaseReceiver;
 import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.TrivialEffect;
@@ -18,10 +19,8 @@ import be.cmbsoft.livecontrol.midi.MidiReceiver;
 import be.cmbsoft.livecontrol.settings.SourceSettings;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.Source;
-import processing.core.PGraphics;
-
-import static be.cmbsoft.livecontrol.LiveControl.log;
 import static processing.core.PConstants.P3D;
+import processing.core.PGraphics;
 
 public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
 {
@@ -47,11 +46,11 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     private final       Optimiser                             optimiser;
     private final       List<MatrixListener>                  listeners           = new ArrayList<>();
     private             boolean                               flashMode           = true;
-    private int offsetX       = 250;
-    private int offsetY       = DEFAULT_OFFSET_Y;
-    private int elementWidth  = 80;
-    private int elementHeight = DEFAULT_ELEMENT_HEIGHT;
-    private int padding       = DEFAULT_PADDING;
+    private final int offsetX       = 250;
+    private final int offsetY       = DEFAULT_OFFSET_Y;
+    private final int elementWidth  = 80;
+    private final int elementHeight = DEFAULT_ELEMENT_HEIGHT;
+    private final int padding       = DEFAULT_PADDING;
 
     private final IldaFrame emptyDebugFrame;
 
@@ -353,6 +352,10 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     public SourceWrapper getSource(int row)
     {
         return sources[row];
+    }
+
+    public void setSource(int row, SourceWrapper source) {
+        sources[row] = Optional.ofNullable(source).orElse(new EmptySourceWrapper());
     }
 
 

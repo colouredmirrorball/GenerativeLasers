@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+    <!-- Fan of beams from a single emitter: beam effects source -->
+    <polygon points="256,448 24,72 64,48"/>
+    <polygon points="256,448 152,32 196,24"/>
+    <polygon points="256,448 316,24 360,32"/>
+    <polygon points="256,448 448,48 488,72"/>
+    <rect x="200" y="440" width="112" height="48"/>
+</svg>
