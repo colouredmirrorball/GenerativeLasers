@@ -17,15 +17,7 @@ import processing.core.PConstants;
 import processing.core.PGraphics;
 import processing.core.PVector;
 
-/**
- * Modal panel, drawn over the current tab, that lets the user pick the source type of a matrix
- * row.
- * <p>
- * It has its own {@link GUI} so its buttons are drawn on top of everything else. The caller is
- * responsible for
- * hiding mouse clicks from the rest of the UI while the dialog is open (see
- * {@code LiveControl.draw()}).
- */
+
 public class SourceSelectionDialog {
 
     public enum SourceType {
@@ -77,6 +69,15 @@ public class SourceSelectionDialog {
     private int row;
     private SourceType currentType;
     private boolean currentEditable;
+    // Where the user dragged the panel to, as an offset from the centred position. Kept between
+    // openings so the dialog comes back where it was left.
+    private float offsetX;
+    private float offsetY;
+    private boolean dragging;
+    private float grabX;
+    private float grabY;
+    private boolean wasMousePressed;
+    private boolean pressStartedOutside;
 
     public SourceSelectionDialog(LiveControl parent) {
         this.parent = parent;
@@ -116,11 +117,16 @@ public class SourceSelectionDialog {
         SourceWrapper current = parent.getLaserMatrix().getSource(row);
         currentType = SourceType.of(current).orElse(null);
         currentEditable = current.isEditable();
+        // The press that opened the dialog doesn't count as a drag or as a click outside
+        wasMousePressed = parent.isMousePressed();
+        pressStartedOutside = false;
+        dragging = false;
         open = true;
     }
 
     public void close() {
         open = false;
+        dragging = false;
     }
 
     public boolean isOpen() {
@@ -135,10 +141,14 @@ public class SourceSelectionDialog {
         if (!open) {
             return;
         }
+        handleDrag();
         UIConfig config = parent.getUiConfig();
         int x = panelX();
         int y = panelY();
 
+        // The sketch runs in P3D with depth testing on, which lets things drawn earlier show
+        // through the dialog. Draw the dialog without the depth test so it always ends up on top.
+        g.hint(PConstants.DISABLE_DEPTH_TEST);
         g.pushStyle();
         // Dim everything underneath
         g.noStroke();
@@ -177,10 +187,17 @@ public class SourceSelectionDialog {
 
         boolean clicked = parent.isMouseClicked();
         gui.update();
-        // A click outside the panel cancels; a click that a button already used to close the dialog is ignored
-        if (clicked && open && !parent.isMouseOver(x, y, x + panelWidth(), y + panelHeight())) {
+        g.hint(PConstants.ENABLE_DEPTH_TEST);
+        // A click outside the panel cancels; a click that a button already used to close the dialog is ignored.
+        // The press has to start outside too, so releasing a drag outside the panel doesn't close it.
+        if (clicked && open && pressStartedOutside
+            && !parent.isMouseOver(x, y, x + panelWidth(), y + panelHeight())) {
             close();
         }
+    }
+
+    private static int clampToWindow(float position, int max) {
+        return Math.round(Math.max(0, Math.min(position, Math.max(0, max))));
     }
 
     private void select(SourceType type) {
@@ -204,12 +221,52 @@ public class SourceSelectionDialog {
             + PADDING;
     }
 
-    private int panelX() {
+    /**
+     * Moves the panel while the mouse is held down on its title area.
+     */
+    private void handleDrag() {
+        boolean pressed = parent.isMousePressed();
+        if (pressed && !wasMousePressed) {
+            int x = panelX();
+            int y = panelY();
+            pressStartedOutside = !parent.isMouseOver(x, y, x + panelWidth(), y + panelHeight());
+            if (parent.isMouseOver(x, y, x + panelWidth(), y + PADDING + TITLE_HEIGHT)) {
+                dragging = true;
+                grabX = parent.mouseX - x;
+                grabY = parent.mouseY - y;
+            }
+        }
+        if (!pressed) {
+            dragging = false;
+        }
+        wasMousePressed = pressed;
+
+        if (dragging) {
+            offsetX = parent.mouseX - grabX - centredX();
+            offsetY = parent.mouseY - grabY - centredY();
+            // Keep the offset inside the window, so dragging back from an edge moves the panel at once
+            offsetX = panelX() - centredX();
+            offsetY = panelY() - centredY();
+        }
+    }
+
+    private int centredX() {
         return (parent.width - panelWidth()) / 2;
     }
 
-    private int panelY() {
+    private int centredY() {
         return (parent.height - panelHeight()) / 2;
+    }
+
+    /**
+     * The dragged position, kept inside the window (also after it's resized).
+     */
+    private int panelX() {
+        return clampToWindow(centredX() + offsetX, parent.width - panelWidth());
+    }
+
+    private int panelY() {
+        return clampToWindow(centredY() + offsetY, parent.height - panelHeight());
     }
 
     private float buttonY(float panelY) {
