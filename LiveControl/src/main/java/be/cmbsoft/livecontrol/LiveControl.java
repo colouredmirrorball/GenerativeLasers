@@ -11,7 +11,6 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import org.apache.commons.collections4.queue.CircularFifoQueue;
-import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 
 import be.cmbsoft.ilda.IldaPoint;
@@ -732,8 +731,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     public void activateUITab(UIBuilder.Tab tab)
     {
-        controlP5.getTab(StringUtils.capitalize(tab.name().toLowerCase())).bringToFront();
-        activateTab(tab);
+        // Look up by id (set to the enum ordinal in UIBuilder): getTab(name) would silently create a new tab
+        // on a name mismatch, e.g. DEFAULT whose ControlP5 name is "default" but title is "Play".
+        controlP5.getWindow().getTabs().get().stream()
+                 .filter(controller -> controller instanceof controlP5.Tab && controller.getId() == tab.ordinal())
+                 .findFirst()
+                 .ifPresent(controller -> ((controlP5.Tab) controller).bringToFront());
+        UIBuilder.activateTab(gui, tab, this);
     }
 
     public void addOutput(String id)
