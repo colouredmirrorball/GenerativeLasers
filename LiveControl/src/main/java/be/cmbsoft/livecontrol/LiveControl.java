@@ -3,9 +3,11 @@ package be.cmbsoft.livecontrol;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,6 +21,8 @@ import org.jetbrains.annotations.NotNull;
 
 import be.cmbsoft.ilda.IldaPoint;
 import be.cmbsoft.ilda.OptimisationSettings;
+import be.cmbsoft.ildaviewer.FileWrapper;
+import be.cmbsoft.ildaviewer.IldaFrameWrapper;
 import be.cmbsoft.ildaviewer.ProgramState;
 import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
@@ -70,6 +74,7 @@ import processing.core.PGraphics;
 import processing.core.PImage;
 import processing.core.PShape;
 import processing.core.PVector;
+import sojamo.drop.DropEvent;
 import sojamo.drop.SDrop;
 
 import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
@@ -876,6 +881,78 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return workspace;
     }
 
+    /**
+     * Loads the ILDA files from the settings as the Oscillabstract loaded frames, in their original order. Files that
+     * are gone are skipped and forgotten.
+     */
+    private void loadOscillabstractFiles()
+    {
+        List<String> paths = settings.getOscillabstractFiles();
+        paths.removeIf(path ->
+        {
+            File file = new File(path);
+            if (!file.isFile())
+            {
+                log("Oscillabstract frame file not found, skipping it: " + path);
+                return true;
+            }
+            loadOscillabstractFile(file);
+            return false;
+        });
+    }
+
+    /**
+     * An ILDA file or a folder with ILDA files was dropped on the Oscillabstract workspace: its frames become available
+     * to Oscisources, and the files are remembered in the settings.
+     */
+    private void handleOscillabstractDrop(DropEvent event)
+    {
+        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT || !event.isFile())
+        {
+            return;
+        }
+        File   dropped = event.file();
+        File[] files   = dropped.isDirectory() ? dropped.listFiles() : new File[]{dropped};
+        if (files == null)
+        {
+            return;
+        }
+        Arrays.sort(files); // listFiles() has no defined order, but the order of the frames matters
+        for (File file : files)
+        {
+            if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".ild"))
+            {
+                continue;
+            }
+            String path = file.getAbsolutePath();
+            if (settings.getOscillabstractFiles().contains(path))
+            {
+                log("Already loaded: " + path);
+                continue;
+            }
+            if (loadOscillabstractFile(file))
+            {
+                settings.getOscillabstractFiles().add(path);
+            }
+        }
+    }
+
+    private boolean loadOscillabstractFile(File file)
+    {
+        try
+        {
+            List<IldaFrameWrapper> frames = new FileWrapper(file.getAbsolutePath()).getFramesFromBytes();
+            oscState.addFrames(frames);
+            log("Loaded " + frames.size() + " frames from " + file.getName());
+            return true;
+        }
+        catch (Exception e)
+        {
+            log("Could not read ILDA file " + file + ": " + e.getMessage());
+            return false;
+        }
+    }
+
     private void sizeOscillabstractPanel()
     {
         oscWidth = width - oscX - oscPadding;
@@ -938,6 +1015,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         drop = new SDrop(this);
         initialiseState(oscState, this, "Arial", drop);
         oscState.setModalHandler(this::showModal);
+        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
+        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
+        loadOscillabstractFiles();
         // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
         // user
         oscillabstract = new Oscillabstract();

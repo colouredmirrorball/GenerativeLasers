@@ -130,6 +130,9 @@ public class Settings
     private final List<LsxOutputSettings>        lsxOutputs        = new ArrayList<>();
     private final List<EtherdreamOutputSettings> etherdreamOutputs = new ArrayList<>();
     private final Map<ChannelAndNote, String>    midiMap           = new HashMap<>();
+    // ILDA files dropped on the Oscillabstract tab, in the order they were loaded. Oscisources refer to their frames
+    // by index, so the order matters.
+    private final List<String> oscillabstractFiles = new ArrayList<>();
     private       List<SourceSettings>           sources;
     private       String                         midiMatrixInputDevice;
     private       String                         midiMatrixOutputDevice;
@@ -223,6 +226,11 @@ public class Settings
     public Map<ChannelAndNote, String> getMidiMap()
     {
         return midiMap;
+    }
+
+    public List<String> getOscillabstractFiles()
+    {
+        return oscillabstractFiles;
     }
 
     public List<LsxOutputSettings> getLsxOutputs()

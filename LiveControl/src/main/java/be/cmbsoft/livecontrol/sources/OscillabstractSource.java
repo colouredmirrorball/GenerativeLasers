@@ -10,7 +10,7 @@ import be.cmbsoft.ildaviewer.oscillabstract.elements.Oscilloutput;
 import static be.cmbsoft.livecontrol.sources.EmptySource.EMPTY_FRAME;
 
 /**
- * Plays the output of one Oscillabstract workspace. The workspace keeps running whether or not it's shown in the
+ * Plays the output of one Oscillabstract workspace. The workspace keeps running whether it's shown in the
  * Oscillabstract tab (LiveControl updates all workspaces every frame).
  */
 public class OscillabstractSource extends Source
