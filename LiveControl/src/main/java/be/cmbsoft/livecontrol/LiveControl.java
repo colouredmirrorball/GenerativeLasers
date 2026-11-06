@@ -17,6 +17,7 @@ import be.cmbsoft.ilda.OptimisationSettings;
 import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
 import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
 import be.cmbsoft.ildaviewer.ProgramState;
+import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.laseroutput.Bounds;
@@ -136,6 +137,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // Work handed over from other threads (e.g. file chooser callbacks), run at the start of the next frame
     private final Queue<Runnable> drawThreadTasks = new ConcurrentLinkedQueue<>();
     private SourceSelectionDialog sourceSelectionDialog;
+    // A modal opened by an Oscillabstract element, drawn on top of everything until it's closed
+    private Modal oscModal;
+    private boolean suppressNextClick;
     private volatile int pendingIldaFolderRow = -1;
 
     public LiveControl()
@@ -264,6 +268,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
         drop = new SDrop(this);
         initialiseState(oscState, this, "Arial", drop);
+        oscState.setModalHandler(modal ->
+        {
+            closeOscillabstractModal();
+            oscModal = modal;
+        });
         oscillabstract = new Oscillabstract(oscState);
 
         for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
@@ -313,7 +322,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
         // While the source selection dialog is open, hide the click from everything underneath it
         boolean dialogClick = sourceSelectionDialog.isOpen() && mouseClicked;
-        if (dialogClick) {
+        if (dialogClick || oscModal != null) {
             mouseClicked = false;
         }
         background(uiConfig.getBackgroundColor());
@@ -340,6 +349,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // it from immediately counting as a click outside the panel.
         mouseClicked = dialogClick;
         sourceSelectionDialog.draw(g);
+        drawOscillabstractModal();
         mouseClicked = false;
         mouseReleased = false;
         mouseDragged = false;
@@ -349,21 +359,49 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         text("FPS: " + (int) frameRate, width - 210, 10);
     }
 
-    private void updateProgramState()
+    @Override
+    public void mousePressed()
     {
-        oscState.setMousePressed(mousePressed && mouseInOscWorkspace());
-        oscState.setMouseButton(mouseButton);
-        oscState.setMouseX(mouseX);
-        oscState.setMouseY(mouseY);
-        oscState.setFrameCount(frameCount);
-        oscState.setWidth(oscWidth);
-        oscState.setHeight(oscHeight);
-        oscState.setKeyPressed(keyPressed);
-        oscState.setPressedKey(key);
-        oscState.setPressedKeyCode(keyCode);
-        oscState.setpMouseX(pmouseX);
-        oscState.setpMouseY(pmouseY);
-        oscState.setFrameRate(frameRate);
+        updateProgramState();
+        suppressNextClick = false;
+
+        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
+        {
+            try
+            {
+                oscillabstract.mousePressed(oscState);
+            }
+            catch (Exception e)
+            {
+                error("Error when processing mouse press in Oscillabstract workspace!", e);
+            }
+        }
+    }
+
+    @Override
+    public void mouseClicked() {
+        if (suppressNextClick) {
+            suppressNextClick = false;
+            return;
+        }
+        this.mouseClicked = true;
+        updateProgramState();
+    }
+
+    @Override
+    public void keyPressed()
+    {
+        if (key == ESC)
+        {
+            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
+            if (sourceSelectionDialog != null) {
+                sourceSelectionDialog.close();
+            }
+            closeOscillabstractModal();
+            outputs.values().forEach(LaserOutputWrapper::halt);
+            //TODO: maybe also consider disabling all active effects and sources
+            key = 0;
+        }
     }
 
     public void updateUIPositions()
@@ -472,14 +510,17 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     }
 
-    private void drawOscillabstract()
+    public void activateTab(UIBuilder.Tab tab)
     {
-        hint(DISABLE_DEPTH_MASK);
-        fill(0);
-        noStroke();
-        rect(oscX, oscY, oscWidth, oscHeight);
-        oscillabstract.update(oscState, this.g);
-        image(oscillabstractViewport, 0, 0);
+        if (sourceSelectionDialog != null) {
+            sourceSelectionDialog.close();
+        }
+        closeOscillabstractModal();
+        this.activeTab = tab;
+        if (tab == UIBuilder.Tab.OSCILLABSTRACT)
+        {
+            initOscillabstract();
+        }
     }
 
     private void drawSettings()
@@ -507,21 +548,19 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return new PVector(map(mouseX, x, x + w, -1, 1), map(mouseY, y, y + h, -1, 1));
     }
 
-    @Override
-    public void mousePressed()
-    {
-        updateProgramState();
-
-        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace())
-        {
-            try
-            {
-                oscillabstract.mousePressed(oscState);
-            }
-            catch (Exception e)
-            {
-                error("Error when processing mouse press in Oscillabstract workspace!", e);
-            }
+    /**
+     * Draws the modal an Oscillabstract element opened (e.g. a source's frame selection), on top of
+     * everything else.
+     */
+    private void drawOscillabstractModal() {
+        if (oscModal == null) {
+            return;
+        }
+        oscModal.display(g, oscState, width, height);
+        if (!oscModal.isOpen()) {
+            oscModal = null;
+            // The modal closes on the press; don't let the click that follows reach whatever is underneath
+            suppressNextClick = mousePressed;
         }
     }
 
@@ -538,11 +577,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         updateProgramState();
     }
 
-    @Override
-    public void mouseClicked()
-    {
-        this.mouseClicked = true;
-        updateProgramState();
+    private void closeOscillabstractModal() {
+        if (oscModal != null) {
+            oscModal.close();
+            oscModal = null;
+        }
     }
 
     @Override
@@ -552,19 +591,21 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         updateProgramState();
     }
 
-    @Override
-    public void keyPressed()
-    {
-        if (key == ESC)
-        {
-            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
-            if (sourceSelectionDialog != null) {
-                sourceSelectionDialog.close();
-            }
-            outputs.values().forEach(LaserOutputWrapper::halt);
-            //TODO: maybe also consider disabling all active effects and sources
-            key = 0;
-        }
+    private void updateProgramState() {
+        // While a modal is open it gets the mouse everywhere in the window, not only over the workspace
+        oscState.setMousePressed(mousePressed && (mouseInOscWorkspace() || oscModal != null));
+        oscState.setMouseButton(mouseButton);
+        oscState.setMouseX(mouseX);
+        oscState.setMouseY(mouseY);
+        oscState.setFrameCount(frameCount);
+        oscState.setWidth(oscWidth);
+        oscState.setHeight(oscHeight);
+        oscState.setKeyPressed(keyPressed);
+        oscState.setPressedKey(key);
+        oscState.setPressedKeyCode(keyCode);
+        oscState.setpMouseX(pmouseX);
+        oscState.setpMouseY(pmouseY);
+        oscState.setFrameRate(frameRate);
     }
 
     @Override
@@ -701,16 +742,20 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    public void activateTab(UIBuilder.Tab tab)
+    private void drawOscillabstract()
     {
-        if (sourceSelectionDialog != null) {
-            sourceSelectionDialog.close();
+        hint(DISABLE_DEPTH_MASK);
+        fill(0);
+        noStroke();
+        rect(oscX, oscY, oscWidth, oscHeight);
+        // Keep the mouse away from the workspace while a modal is open on top of it
+        boolean pressed = oscState.isMousePressed();
+        if (oscModal != null) {
+            oscState.setMousePressed(false);
         }
-        this.activeTab = tab;
-        if (tab == UIBuilder.Tab.OSCILLABSTRACT)
-        {
-            initOscillabstract();
-        }
+        oscillabstract.update(oscState, this.g);
+        oscState.setMousePressed(pressed);
+        image(oscillabstractViewport, 0, 0);
     }
 
     private void sizeOscillabstractPanel()

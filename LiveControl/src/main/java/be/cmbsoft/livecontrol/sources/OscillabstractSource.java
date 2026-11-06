@@ -13,7 +13,6 @@ import static be.cmbsoft.livecontrol.sources.EmptySource.EMPTY_FRAME;
 public class OscillabstractSource extends Source
 {
 
-    private final Workspace workspace = new Workspace();
     private final Oscillabstract   oscillabstract;
     private       IldaFrameWrapper frame;
 
