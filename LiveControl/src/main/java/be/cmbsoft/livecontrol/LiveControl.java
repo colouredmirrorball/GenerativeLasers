@@ -76,6 +76,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 {
 
 
+    private static final int LAUNCHPAD_GRID_SIZE = 8;
+    // How many "modify source" buttons exist; at least one per matrix row
+    private              int modifySourceButtons = 0;
+
     // Placeholders for matrix output columns without a laser behind them. One per column: they hold the frame they
     // were last sent for their preview, so a shared one would show whatever the last column sent.
     private final LaserOutputWrapper[] unassignedOutputs = createUnassignedOutputs();
@@ -179,11 +183,18 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
         // The matrix starts out empty: the saved sources need things that only exist once setup() has run (the
         // Oscillabstract instance, the audio processor, ...). setup() loads them, see loadSourcesFromSettings().
-        matrix = new Matrix(i -> new EmptySourceWrapper(), getOutputProvider(), optimisationSettings);
+        matrix = new Matrix(settings.getMatrixRows(), settings.getMatrixEffects(), settings.getMatrixOutputs(),
+            getOutputProvider(), optimisationSettings);
+        storeMatrixSize();
         effectConfigurator = new EffectConfigurator(this);
         midiContainer = new MidiDeviceContainer();
         matrix.addListener((i, j, matrix) ->
         {
+            // The Launchpad has an 8x8 grid; cells beyond it have no pad to light up
+            if (i >= LAUNCHPAD_GRID_SIZE || j >= LAUNCHPAD_GRID_SIZE)
+            {
+                return;
+            }
             // Here, i = 0 is the first note row, but Launchpad notes start at the bottom
             int y = j % 8;
             int x = 81 - y * i;
@@ -261,27 +272,14 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             outputs.values().stream().distinct().skip(i).iterator().next();
     }
 
-    private static LaserOutputWrapper[] createUnassignedOutputs()
+    /**
+     * Writes the matrix size back to the settings; the matrix clamps out-of-range values from the settings file.
+     */
+    private void storeMatrixSize()
     {
-        LaserOutputWrapper[] unassigned = new LaserOutputWrapper[Matrix.OUTPUTS];
-        for (int i = 0; i < unassigned.length; i++)
-        {
-            unassigned[i] = new LaserOutputWrapper(new LaserOutput()
-            {
-                @Override
-                public void projectImpl(List<IldaPoint> points)
-                {
-                    // Nothing to send to
-                }
-
-                @Override
-                public boolean isConnected()
-                {
-                    return false;
-                }
-            });
-        }
-        return unassigned;
+        settings.setMatrixRows(matrix.getRows());
+        settings.setMatrixEffects(matrix.getEffects());
+        settings.setMatrixOutputs(matrix.getOutputs());
     }
 
     public static void main(String[] passedArgs)
@@ -312,6 +310,29 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void settings()
     {
         size(1920, 1080, P3D);
+    }
+
+    private static LaserOutputWrapper[] createUnassignedOutputs()
+    {
+        LaserOutputWrapper[] unassigned = new LaserOutputWrapper[Matrix.MAX_OUTPUTS];
+        for (int i = 0; i < unassigned.length; i++)
+        {
+            unassigned[i] = new LaserOutputWrapper(new LaserOutput()
+            {
+                @Override
+                public void projectImpl(List<IldaPoint> points)
+                {
+                    // Nothing to send to
+                }
+
+                @Override
+                public boolean isConnected()
+                {
+                    return false;
+                }
+            });
+        }
+        return unassigned;
     }
 
     @Override
@@ -354,6 +375,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
             loadIconShape("previous").orElse(new PShape()));
         buildUI(controlP5, gui, this);
+        ensureModifySourceButtons();
         sourceSelectionDialog = new SourceSelectionDialog(this);
         prevWidth = width;
         prevHeight = height;
@@ -361,53 +383,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         matrix.enable(0, 4);
         sizeOscillabstractPanel();
         hint(ENABLE_DEPTH_TEST);
-    }
-
-    @Override
-    public void draw()
-    {
-        updateProgramState();
-        Runnable task;
-        while ((task = drawThreadTasks.poll()) != null) {
-            task.run();
-        }
-        // While the source selection dialog is open, hide the click from everything underneath it
-        boolean dialogClick = sourceSelectionDialog.isOpen() && mouseClicked;
-        if (dialogClick || oscModal != null) {
-            mouseClicked = false;
-        }
-        background(uiConfig.getBackgroundColor());
-        if (prevWidth != width || prevHeight != height)
-        {
-            prevWidth = width;
-            prevHeight = height;
-            updateUIPositions();
-            sizeOscillabstractPanel();
-        }
-
-        processLasers();
-
-        switch (activeTab)
-        {
-            case DEFAULT -> drawDefault();
-            case OUTPUTS -> drawOutputs();
-            case OSCILLABSTRACT -> drawOscillabstract();
-            case SETTINGS -> drawSettings();
-            case ABOUT -> drawAbout();
-        }
-        gui.update();
-        // Only a click that happened while the dialog was already open reaches it; this keeps the click that opened
-        // it from immediately counting as a click outside the panel.
-        mouseClicked = dialogClick;
-        sourceSelectionDialog.draw(g);
-        drawOscillabstractModal();
-        mouseClicked = false;
-        mouseReleased = false;
-        mouseDragged = false;
-
-        textFont(getFont(12));
-        fill(255);
-        text("FPS: " + (int) frameRate, width - 210, 10);
     }
 
     @Override
@@ -574,9 +549,57 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    private void drawSettings()
+    @Override
+    public void draw()
     {
+        updateProgramState();
+        Runnable task;
+        while ((task = drawThreadTasks.poll()) != null) {
+            task.run();
+        }
+        // While the source selection dialog is open, hide the click from everything underneath it
+        boolean dialogClick = sourceSelectionDialog.isOpen() && mouseClicked;
+        if (dialogClick || oscModal != null) {
+            mouseClicked = false;
+        }
+        background(uiConfig.getBackgroundColor());
+        if (prevWidth != width || prevHeight != height)
+        {
+            prevWidth = width;
+            prevHeight = height;
+            updateUIPositions();
+            sizeOscillabstractPanel();
+        }
 
+        // On its own tab, drawOscillabstract() runs and draws the workspaces. Everywhere else they still have to run,
+        // or Oscillabstract sources freeze in the matrix.
+        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT)
+        {
+            processOscillabstract();
+        }
+        processLasers();
+
+        switch (activeTab)
+        {
+            case DEFAULT -> drawDefault();
+            case OUTPUTS -> drawOutputs();
+            case OSCILLABSTRACT -> drawOscillabstract();
+            case SETTINGS -> drawSettings();
+            case ABOUT -> drawAbout();
+        }
+        gui.update();
+        // Only a click that happened while the dialog was already open reaches it; this keeps the click that opened
+        // it from immediately counting as a click outside the panel.
+        mouseClicked = dialogClick;
+        sourceSelectionDialog.draw(g);
+        drawOscillabstractModal();
+        mouseClicked = false;
+        mouseReleased = false;
+        mouseDragged = false;
+
+        textFont(getFont(12));
+        fill(255);
+        text("FPS: " + (int) frameRate, width - 210, 10);
     }
 
     private void drawAbout()
@@ -735,14 +758,64 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     /**
+     * Runs the Oscillabstract workspaces without drawing them, for when their tab isn't shown. The workspace isn't
+     * on screen, so it gets no mouse input (it could otherwise react to clicks in the same area on another tab).
+     */
+    private void processOscillabstract()
+    {
+        boolean pressed = oscState.isMousePressed();
+        oscState.setMousePressed(false);
+        oscillabstract.process(oscState);
+        oscState.setMousePressed(pressed);
+    }
+
+    private void drawSettings()
+    {
+        // Labels and values next to the -/+ buttons built in UIBuilder.configureSettingsTab()
+        fill(uiConfig.getFontColor());
+        textFont(getFont(32));
+        textAlign(LEFT, CENTER);
+        text("Matrix size", UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_TOP - 70);
+        textFont(getFont(28));
+        int[] values = {matrix.getRows(), matrix.getEffects(), matrix.getOutputs()};
+        for (int i = 0; i < values.length; i++)
+        {
+            float y = UIBuilder.settingsRowY(i) + UIBuilder.SETTINGS_BUTTON_SIZE / 2f;
+            text(UIBuilder.MATRIX_SIZE_LABELS[i], UIBuilder.SETTINGS_LABEL_X, y);
+            textAlign(CENTER, CENTER);
+            text(values[i], UIBuilder.SETTINGS_VALUE_X, y);
+            textAlign(LEFT, CENTER);
+        }
+        fill(uiConfig.getFontColor(), 150);
+        textFont(getFont(18));
+        text("Changes apply immediately. The Launchpad controls the top left 8x8 cells.",
+            UIBuilder.SETTINGS_LABEL_X, UIBuilder.settingsRowY(values.length) + 20);
+    }
+
+    /**
      * Puts the sources from the settings in the matrix. Must run in setup(), after oscillabstract and audioProcessor
      * exist: the source wrappers use them when they're created.
      */
     private void loadSourcesFromSettings()
     {
-        for (int row = 0; row < Matrix.ROWS; row++)
+        for (int row = 0; row < matrix.getRows(); row++)
         {
             matrix.setSource(row, getSourceWrapperFromSettings(row));
+        }
+    }
+
+    private @NotNull Optional<PShape> loadIconShape(String key)
+    {
+        String fileName = "data/icons/" + key + ".svg";
+        File   file     = sketchFile(fileName);
+        if (file.exists())
+        {
+            return Optional.ofNullable(loadShape(fileName));
+        }
+        else
+        {
+            log("Could not find icon file " + fileName);
+            return Optional.empty();
         }
     }
 
@@ -790,19 +863,28 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return def;
     }
 
-    private @NotNull Optional<PShape> loadIconShape(String key)
+    /**
+     * Makes sure every matrix row has its "modify source" button. Buttons are only ever added: when the matrix
+     * shrinks, the extra ones hide themselves, and they're reused when it grows again.
+     */
+    private void ensureModifySourceButtons()
     {
-        String fileName = "data/icons/" + key + ".svg";
-        File   file     = sketchFile(fileName);
-        if (file.exists())
+        while (modifySourceButtons < matrix.getRows())
         {
-            return Optional.ofNullable(loadShape(fileName));
+            UIBuilder.modifySourceButton(gui, this, modifySourceButtons)
+                     .setVisible(activeTab == UIBuilder.Tab.DEFAULT);
+            modifySourceButtons++;
         }
-        else
-        {
-            log("Could not find icon file " + fileName);
-            return Optional.empty();
-        }
+    }
+
+    /**
+     * Changes the size of the matrix right away and remembers it in the settings. See {@link Matrix#resize}.
+     */
+    public void resizeMatrix(int rows, int effects, int outputs)
+    {
+        matrix.resize(rows, effects, outputs);
+        storeMatrixSize();
+        ensureModifySourceButtons();
     }
 
     private void drawOscillabstract()

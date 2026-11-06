@@ -135,6 +135,40 @@ public class Settings
     private       String                         midiMatrixOutputDevice;
     private       String                         midiControlDevice;
     private       String                         optimisationSettings;
+    // Matrix size; settings files from before these existed keep the defaults
+    private int matrixRows    = 8;
+    private int matrixEffects = 4;
+    private int matrixOutputs = 4;
+
+    public int getMatrixRows()
+    {
+        return matrixRows;
+    }
+
+    public void setMatrixRows(int matrixRows)
+    {
+        this.matrixRows = matrixRows;
+    }
+
+    public int getMatrixEffects()
+    {
+        return matrixEffects;
+    }
+
+    public void setMatrixEffects(int matrixEffects)
+    {
+        this.matrixEffects = matrixEffects;
+    }
+
+    public int getMatrixOutputs()
+    {
+        return matrixOutputs;
+    }
+
+    public void setMatrixOutputs(int matrixOutputs)
+    {
+        this.matrixOutputs = matrixOutputs;
+    }
 
     public List<SourceSettings> getSources()
     {

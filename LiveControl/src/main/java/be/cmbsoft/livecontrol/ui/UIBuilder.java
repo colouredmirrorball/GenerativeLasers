@@ -13,6 +13,7 @@ import be.cmbsoft.livecontrol.actions.FlashEnabledAction;
 import be.cmbsoft.livecontrol.gui.AnchoredPositionCalculator;
 import be.cmbsoft.livecontrol.gui.GUI;
 import be.cmbsoft.livecontrol.gui.GUIContainer;
+import be.cmbsoft.livecontrol.gui.GuiElement;
 import be.cmbsoft.livecontrol.gui.PositionCalculator;
 import controlP5.ControlP5;
 import controlP5.ControllerInterface;
@@ -32,6 +33,42 @@ public class UIBuilder
 {
 
     public static final int CHASES_AMOUNT = 8;
+
+    // Settings tab layout, shared with LiveControl.drawSettings() which draws the labels and values
+    public static final int      SETTINGS_LABEL_X     = 40;
+    public static final int      SETTINGS_TOP         = 200;
+    public static final int      SETTINGS_ROW_SPACING = 90;
+    public static final int      SETTINGS_BUTTON_SIZE = 64;
+    public static final int      SETTINGS_MINUS_X     = 360;
+    public static final int      SETTINGS_VALUE_X     = SETTINGS_MINUS_X + SETTINGS_BUTTON_SIZE + 50;
+    public static final int      SETTINGS_PLUS_X      = SETTINGS_VALUE_X + 50;
+    public static final String[] MATRIX_SIZE_LABELS   = {"Sources (rows)", "Effects", "Outputs"};
+
+    private static void configurePlayTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
+    {
+        controlP5.Tab play = controlP5.getTab("default");
+        play.setTitle("Play").setHeight(tabHeight).addListener(listener -> activateTab(gui, DEFAULT, parent))
+            .activateEvent(true).setId(DEFAULT.ordinal());
+
+        for (int index = 0; index < CHASES_AMOUNT; index++)
+        {
+            chaseButton(gui, parent, index);
+        }
+
+        // The "modify source" buttons, one per matrix row, are made by LiveControl as rows are added
+
+
+        gui.addToggle("Flash mode").setEnabledAction(() -> parent.doAction(new FlashEnabledAction(parent)))
+           .setDisabledAction(() -> parent.doAction(new FlashDisabledAction(parent))).setPosition(
+               new be.cmbsoft.livecontrol.gui.PositionCalculator()
+               {
+                   @Override
+                   public PVector updatePosition(GUIContainer parent, int width, int height)
+                   {
+                       return new PVector(parent.getWidth() - 300, 800);
+                   }
+               }).setSize(256, 64).setInfoText("Toggle flash mode").setFontSize(32).setGroupIndex(DEFAULT.ordinal());
+    }
 
     public static void buildUI(ControlP5 cp5, GUI gui, LiveControl parent)
     {
@@ -73,33 +110,15 @@ public class UIBuilder
         parent.updateUIPositions();
     }
 
-    private static void configurePlayTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
+    private static void configureSettingsTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
     {
-        controlP5.Tab play = controlP5.getTab("default");
-        play.setTitle("Play").setHeight(tabHeight).addListener(listener -> activateTab(gui, DEFAULT, parent))
-            .activateEvent(true).setId(DEFAULT.ordinal());
+        controlP5.Tab settings = controlP5.addTab("Settings").setHeight(tabHeight).addListener(
+            listener -> activateTab(gui, SETTINGS, parent)).activateEvent(true).setId(SETTINGS.ordinal());
 
-        for (int index = 0; index < CHASES_AMOUNT; index++)
+        for (int index = 0; index < MATRIX_SIZE_LABELS.length; index++)
         {
-            chaseButton(gui, parent, index);
+            matrixSizeStepper(gui, parent, index);
         }
-
-        for (int index = 0; index < Matrix.ROWS; index++)
-        {
-            modifySourceButton(gui, parent, index);
-        }
-
-
-        gui.addToggle("Flash mode").setEnabledAction(() -> parent.doAction(new FlashEnabledAction(parent)))
-           .setDisabledAction(() -> parent.doAction(new FlashDisabledAction(parent))).setPosition(
-               new be.cmbsoft.livecontrol.gui.PositionCalculator()
-               {
-                   @Override
-                   public PVector updatePosition(GUIContainer parent, int width, int height)
-                   {
-                       return new PVector(parent.getWidth() - 300, 800);
-                   }
-               }).setSize(256, 64).setInfoText("Toggle flash mode").setFontSize(32).setGroupIndex(DEFAULT.ordinal());
     }
 
     private static void configureOutputsTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
@@ -125,12 +144,27 @@ public class UIBuilder
                                                     .setGroupIndex(OSCILLABSTRACT.ordinal()));
     }
 
-    private static void configureSettingsTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
+    /**
+     * A "-" and a "+" button for one of the matrix dimensions. delta is {rows, effects, outputs}, e.g. {0, -1, 0}.
+     */
+    private static void matrixSizeStepper(GUI gui, LiveControl parent, int index)
     {
-        controlP5.Tab settings = controlP5.addTab("Settings").setHeight(tabHeight).addListener(
-            listener -> activateTab(gui, SETTINGS, parent)).activateEvent(true).setId(SETTINGS.ordinal());
-
-
+        String label = MATRIX_SIZE_LABELS[index];
+        int    y     = settingsRowY(index);
+        gui.addButton(label + " -").setTitle("-")
+           .setPosition(SETTINGS_MINUS_X, y)
+           .setSize(SETTINGS_BUTTON_SIZE, SETTINGS_BUTTON_SIZE)
+           .setFontSize(32)
+           .setInfoText("Fewer " + label.toLowerCase())
+           .setPressAction(() -> changeMatrixSize(parent, index, -1))
+           .setGroupIndex(SETTINGS.ordinal());
+        gui.addButton(label + " +").setTitle("+")
+           .setPosition(SETTINGS_PLUS_X, y)
+           .setSize(SETTINGS_BUTTON_SIZE, SETTINGS_BUTTON_SIZE)
+           .setFontSize(32)
+           .setInfoText("More " + label.toLowerCase())
+           .setPressAction(() -> changeMatrixSize(parent, index, 1))
+           .setGroupIndex(SETTINGS.ordinal());
     }
 
     private static void configureAboutTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
@@ -205,9 +239,27 @@ public class UIBuilder
                }).setSize(256, 64).setInfoText("Activate chase").setFontSize(32).setGroupIndex(DEFAULT.ordinal());
     }
 
-    private static void modifySourceButton(GUI gui, LiveControl parent, int index)
+    public static int settingsRowY(int index)
     {
-        gui.addMultipleImagesButton("Modify source " + index,
+        return SETTINGS_TOP + index * SETTINGS_ROW_SPACING;
+    }
+
+    private static void changeMatrixSize(LiveControl parent, int index, int delta)
+    {
+        Matrix matrix  = parent.getLaserMatrix();
+        int    rows    = matrix.getRows() + (index == 0 ? delta : 0);
+        int    effects = matrix.getEffects() + (index == 1 ? delta : 0);
+        int    outputs = matrix.getOutputs() + (index == 2 ? delta : 0);
+        parent.resizeMatrix(rows, effects, outputs);
+    }
+
+    /**
+     * The button next to a matrix row that opens the source selection dialog. Hidden while the row doesn't exist
+     * (after the matrix was made smaller).
+     */
+    public static GuiElement<?> modifySourceButton(GUI gui, LiveControl parent, int index)
+    {
+        return gui.addMultipleImagesButton("Modify source " + index,
                parent.getIcon("settings", Matrix.DEFAULT_ELEMENT_HEIGHT, Matrix.DEFAULT_ELEMENT_HEIGHT))
            .setPosition(
                new PositionCalculator()
@@ -221,6 +273,7 @@ public class UIBuilder
                })
            .setSize(64, 64).setInfoText("Modify source " + index)
            .setPressAction(() -> parent.modifySource(index))
+                  .addVisibility(ignored -> index < parent.getLaserMatrix().getRows())
            .setGroupIndex(DEFAULT.ordinal());
     }
 
