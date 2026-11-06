@@ -14,6 +14,7 @@ import be.cmbsoft.livecontrol.gui.AnchoredPositionCalculator;
 import be.cmbsoft.livecontrol.gui.GUI;
 import be.cmbsoft.livecontrol.gui.GUIContainer;
 import be.cmbsoft.livecontrol.gui.GuiElement;
+import be.cmbsoft.livecontrol.gui.GuiLinearLayout;
 import be.cmbsoft.livecontrol.gui.PositionCalculator;
 import controlP5.ControlP5;
 import controlP5.ControllerInterface;
@@ -32,7 +33,10 @@ import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.SETTINGS;
 public class UIBuilder
 {
 
-    public static final int CHASES_AMOUNT = 8;
+    public static final  int CHASES_AMOUNT             = 8;
+    private static final int MODIFY_SOURCE_BUTTON_SIZE = 64;
+    private static final int WORKSPACE_ICON_SIZE       = 48;
+    private static final int WORKSPACE_TOOLBAR_Y       = 100;
 
     // Settings tab layout, shared with LiveControl.drawSettings() which draws the labels and values
     public static final int      SETTINGS_LABEL_X     = 40;
@@ -137,10 +141,37 @@ public class UIBuilder
         controlP5.Tab oscillabstract = controlP5.addTab("Oscillabstract").setHeight(tabHeight).addListener(
             listener -> activateTab(gui, OSCILLABSTRACT, parent)).activateEvent(true).setId(OSCILLABSTRACT.ordinal());
 
+        // New / delete workspace, above the list. Delete acts on the selected workspace, so it's only there when one
+        // is.
+        gui.addMultipleImagesButton("New workspace", parent.getIcon("add", WORKSPACE_ICON_SIZE, WORKSPACE_ICON_SIZE))
+           .setPosition(10, WORKSPACE_TOOLBAR_Y)
+           .setInfoText("Create an empty workspace")
+           .setPressAction(() -> parent.createWorkspace(true))
+           .setGroupIndex(OSCILLABSTRACT.ordinal());
+        gui.addMultipleImagesButton("Delete workspace",
+               parent.getIcon("delete", WORKSPACE_ICON_SIZE, WORKSPACE_ICON_SIZE))
+           .setPosition(10 + WORKSPACE_ICON_SIZE + 16, WORKSPACE_TOOLBAR_Y)
+           .setInfoText("Delete the selected workspace")
+           .setPressAction(parent::confirmDeleteActiveWorkspace)
+           .addVisibility(ignored -> parent.getOscillabstract().getActiveWorkspace() != null)
+           .setGroupIndex(OSCILLABSTRACT.ordinal());
+
+        // The workspace list (filled by LiveControl.refreshWorkspaceButtons()): a column down the left, below the
+        // buttons, as tall as the window allows
+        int listY = WORKSPACE_TOOLBAR_Y + WORKSPACE_ICON_SIZE + 16;
         parent.setOscillabstractWorkspaceButtons(gui.addLinearLayout()
-                                                    .setPosition(10, 100)
-                                                    .setSize(256, 64)
-                                                    .setSpacing(60)
+                                                    .setOrientation(GuiLinearLayout.Orientation.VERTICAL)
+                                                    .setPosition(10, listY)
+                                                    .setSize(new PositionCalculator()
+                                                    {
+                                                        @Override
+                                                        public PVector updatePosition(GUIContainer container,
+                                                            int width, int height)
+                                                        {
+                                                            return new PVector(230, container.getHeight() - listY - 20);
+                                                        }
+                                                    })
+                                                    .setSpacing(10)
                                                     .setGroupIndex(OSCILLABSTRACT.ordinal()));
     }
 
@@ -259,19 +290,28 @@ public class UIBuilder
      */
     public static GuiElement<?> modifySourceButton(GUI gui, LiveControl parent, int index)
     {
+        // Follows its row and shrinks along with the matrix cells (see Matrix.updateLayout())
         return gui.addMultipleImagesButton("Modify source " + index,
-               parent.getIcon("settings", Matrix.DEFAULT_ELEMENT_HEIGHT, Matrix.DEFAULT_ELEMENT_HEIGHT))
+                      parent.getIcon("settings", Matrix.MAX_CELL_SIZE, Matrix.MAX_CELL_SIZE))
            .setPosition(
                new PositionCalculator()
                {
                    @Override
-                   public PVector updatePosition(GUIContainer parent, int width, int height)
+                   public PVector updatePosition(GUIContainer container, int width, int height)
                    {
-                       return new PVector(25,
-                           Matrix.DEFAULT_OFFSET_Y + (Matrix.DEFAULT_ELEMENT_HEIGHT + Matrix.DEFAULT_PADDING) * index);
+                       return new PVector(25, parent.getLaserMatrix().getRowY(index));
                    }
                })
-           .setSize(64, 64).setInfoText("Modify source " + index)
+                  .setSize(new PositionCalculator()
+                  {
+                      @Override
+                      public PVector updatePosition(GUIContainer container, int width, int height)
+                      {
+                          int size = Math.min(MODIFY_SOURCE_BUTTON_SIZE, parent.getLaserMatrix().getCellSize());
+                          return new PVector(size, size);
+                      }
+                  })
+                  .setInfoText("Modify source " + index)
            .setPressAction(() -> parent.modifySource(index))
                   .addVisibility(ignored -> index < parent.getLaserMatrix().getRows())
            .setGroupIndex(DEFAULT.ordinal());

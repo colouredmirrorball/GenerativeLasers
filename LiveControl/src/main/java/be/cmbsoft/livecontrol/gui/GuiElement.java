@@ -141,6 +141,10 @@ public abstract class GuiElement<T extends GuiElement<T>>
 
     public T setSize(int sx, int sy)
     {
+        // Applied right away too, not only at the next update: layouts position their elements from these as soon
+        // as they're added
+        width = sx;
+        height = sy;
         sizeCalc = new PositionCalculator()
         {
             @Override

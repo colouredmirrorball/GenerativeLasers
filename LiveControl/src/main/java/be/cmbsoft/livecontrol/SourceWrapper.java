@@ -2,8 +2,9 @@ package be.cmbsoft.livecontrol;
 
 import be.cmbsoft.ilda.IldaFrame;
 import be.cmbsoft.livecontrol.settings.SourceSettings;
-import static be.cmbsoft.livecontrol.sources.EmptySource.EMPTY_FRAME;
 import be.cmbsoft.livecontrol.sources.Source;
+
+import static be.cmbsoft.livecontrol.sources.EmptySource.EMPTY_FRAME;
 
 public abstract class SourceWrapper
 {
@@ -21,6 +22,14 @@ public abstract class SourceWrapper
     public void next()
     {
         source = provideNextSource();
+    }
+
+    /**
+     * For wrappers that know their first source when they're made, so it shows without calling {@link #next()}.
+     */
+    protected void setSource(Source source)
+    {
+        this.source = source;
     }
 
     public void mouseClicked()

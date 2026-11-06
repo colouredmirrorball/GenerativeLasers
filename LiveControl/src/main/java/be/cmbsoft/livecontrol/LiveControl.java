@@ -4,8 +4,10 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.UUID;
@@ -40,6 +42,7 @@ import be.cmbsoft.livecontrol.fx.Parameter;
 import be.cmbsoft.livecontrol.gui.AnchoredPositionCalculator;
 import be.cmbsoft.livecontrol.gui.GUI;
 import be.cmbsoft.livecontrol.gui.GUIContainer;
+import be.cmbsoft.livecontrol.gui.GuiButton;
 import be.cmbsoft.livecontrol.gui.GuiElement;
 import be.cmbsoft.livecontrol.gui.GuiLinearLayout;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
@@ -52,6 +55,7 @@ import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
+import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
 import be.cmbsoft.livecontrol.ui.UIConfig;
@@ -129,6 +133,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private AudioProcessor  audioProcessor;
     private PImage          network;
     private GuiLinearLayout workspaceButtons;
+    // One button per workspace, made once and kept (in workspace order) in workspaceButtons. The new/delete buttons
+    // above the list are made in UIBuilder.
+    private final Map<Workspace, GuiButton> workspaceButtonMap = new LinkedHashMap<>();
     // Work handed over from other threads (e.g. file chooser callbacks), run at the start of the next frame
     private final Queue<Runnable> drawThreadTasks = new ConcurrentLinkedQueue<>();
     private SourceSelectionDialog sourceSelectionDialog;
@@ -259,7 +266,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             case BeamSourceWrapper.BeamSourceSettings beamSourceSettings -> new BeamSourceWrapper(this).setSettings(
                 beamSourceSettings);
             case OscillabstractSourceWrapper.OscillabstractSourceSettings oscillabstractSourceSettings ->
-                new OscillabstractSourceWrapper(this).setSettings(oscillabstractSourceSettings);
+                oscillabstractSourceFromSettings(oscillabstractSourceSettings);
             case EmptySourceWrapper.EmptySourceSettings empty -> new EmptySourceWrapper();
 
             default -> throw new IllegalStateException("Unexpected value: " + sourceSettings);
@@ -335,54 +342,37 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return unassigned;
     }
 
-    @Override
-    public void setup()
+    /**
+     * An Oscillabstract source with the workspaces from the settings. They are registered, so they run and can be
+     * edited. A source without workspaces (shouldn't happen, but the file can be edited by hand) gets a new one.
+     */
+    private SourceWrapper oscillabstractSourceFromSettings(
+        OscillabstractSourceWrapper.OscillabstractSourceSettings sourceSettings)
     {
-        surface.setResizable(true);
-
-        drop = new SDrop(this);
-        initialiseState(oscState, this, "Arial", drop);
-        oscState.setModalHandler(modal ->
+        List<Workspace> workspaces = new ArrayList<>();
+        Optional.ofNullable(sourceSettings.workspaces()).ifPresent(workspaces::addAll);
+        workspaces.removeIf(Objects::isNull);
+        for (Workspace workspace : workspaces)
         {
-            closeOscillabstractModal();
-            oscModal = modal;
-        });
-        oscillabstract = new Oscillabstract(oscState);
-
-        for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
-        {
-            LaserOutputWrapper laser = createOutput(output);
-            setBounds(output.getBounds(), laser.getWrappedOutput());
-            outputs.put(output.getAlias(), laser);
+            workspace.initialiseLoadedElements();
+            if (workspace.getName() == null || workspaceNameTaken(workspace.getName()))
+            {
+                // Names identify workspaces in the list, so keep them unique
+                int number = oscillabstract.getWorkspaces().size() + 1;
+                while (workspaceNameTaken("Workspace " + number))
+                {
+                    number++;
+                }
+                workspace.setName("Workspace " + number);
+            }
+            oscillabstract.registerWorkspace(workspace);
         }
-        for (Settings.OutputSettings output : settings.getLsxOutputs())
+        if (workspaces.isEmpty())
         {
-            outputs.put(UUID.randomUUID().toString(), createOutput(output));
+            workspaces.add(createWorkspace(false));
         }
-
-        audioProcessor = new AudioProcessor(this);
-        loadSourcesFromSettings();
-
-        gui = new GUI(this);
-        // UI
-
-        controlP5 = new ControlP5(this, getFont(36));
-        uiConfig = new UIConfig(this);
-        network = shapeToPGraphic(44, 44, uiConfig.getIdleColor(), uiConfig.getForegroundColor(),
-            loadIconShape("network").orElse(new PShape()));
-        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("next").orElse(new PShape()));
-        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("previous").orElse(new PShape()));
-        buildUI(controlP5, gui, this);
-        ensureModifySourceButtons();
-        sourceSelectionDialog = new SourceSelectionDialog(this);
-        prevWidth = width;
-        prevHeight = height;
-        activateTab(UIBuilder.Tab.DEFAULT);
-        matrix.enable(0, 4);
-        sizeOscillabstractPanel();
-        hint(ENABLE_DEPTH_TEST);
+        refreshWorkspaceButtons();
+        return new OscillabstractSourceWrapper(this, workspaces);
     }
 
     @Override
@@ -819,33 +809,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    private void buildDefaultSettings()
+    private boolean workspaceNameTaken(String name)
     {
-        Settings.EtherdreamOutputSettings etherdreamOutputSettings = new Settings.EtherdreamOutputSettings();
-        etherdreamOutputSettings.setAlias("D88039AAE23F");
-        etherdreamOutputSettings.setIntensity(0.2f);
-        settings.getEtherdreamOutputs().add(etherdreamOutputSettings);
-
-        SourceSettings ildaSource = new IldaFolderPlayerSourceWrapper.IldaFolderPlayerSettings(
-            "C:\\Users\\Florian\\ILDA\\Live");
-
-        SourceSettings audioSource = new AudioEffectsSourceWrapper.AudioEffectsSettings(0);
-        SourceSettings beamSource  = new BeamSourceWrapper.BeamSourceSettings(0);
-        SourceSettings oscillabstractSource = new OscillabstractSourceWrapper.OscillabstractSourceSettings(
-            List.of(createDefaultWorkspace()));
-        settings.setSources(new ArrayList<>(List.of(ildaSource, audioSource, beamSource, oscillabstractSource)));
-
-        settings.setMidiMatrixInputDevice("MIDIIN2 (Launchpad Pro)");
-        settings.setMidiMatrixOutputDevice("MIDIOUT3 (Launchpad Pro)");
-        settings.setMidiControlDevice("nanoKONTROL2");
-
-        settings.getMidiMap().put(new ChannelAndNote(0, 7), "Chase speed");
-        settings.getMidiMap().put(new ChannelAndNote(0, 23), "First chase row");
-        settings.getMidiMap().put(new ChannelAndNote(1, 12), "waveformHue");
-        settings.getMidiMap().put(new ChannelAndNote(0, 0), "Playback speed");
-        settings.getMidiMap().put(new ChannelAndNote(0, 32), "Beam one");
-        settings.getMidiMap().put(new ChannelAndNote(0, 48), "Beam two");
-        settings.getMidiMap().put(new ChannelAndNote(0, 64), "Beam three");
+        return oscillabstract.getWorkspaces().stream().anyMatch(workspace -> name.equals(workspace.getName()));
     }
 
     private @NotNull PGraphics shapeToPGraphic(int width, int height, int backgroundColor, int foregroundColor,
@@ -887,20 +853,27 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         ensureModifySourceButtons();
     }
 
-    private void drawOscillabstract()
+    /**
+     * Makes a new, empty workspace (just an output) with a name that isn't taken yet, and registers it so it runs and
+     * shows up in the Oscillabstract tab.
+     *
+     * @param select also make it the workspace shown in the Oscillabstract tab
+     */
+    public Workspace createWorkspace(boolean select)
     {
-        hint(DISABLE_DEPTH_MASK);
-        fill(0);
-        noStroke();
-        rect(oscX, oscY, oscWidth, oscHeight);
-        // Keep the mouse away from the workspace while a modal is open on top of it
-        boolean pressed = oscState.isMousePressed();
-        if (oscModal != null) {
-            oscState.setMousePressed(false);
+        int number = oscillabstract.getWorkspaces().size() + 1;
+        while (workspaceNameTaken("Workspace " + number))
+        {
+            number++;
         }
-        oscillabstract.update(oscState, this.g);
-        oscState.setMousePressed(pressed);
-        image(oscillabstractViewport, 0, 0);
+        Workspace workspace = Oscillabstract.createEmptyWorkspace(oscState, "Workspace " + number);
+        oscillabstract.registerWorkspace(workspace);
+        if (select)
+        {
+            oscillabstract.activateWorkspace(workspace);
+        }
+        refreshWorkspaceButtons();
+        return workspace;
     }
 
     private void sizeOscillabstractPanel()
@@ -933,17 +906,211 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    private Workspace createDefaultWorkspace()
+    /**
+     * Brings the workspace list in the Oscillabstract tab up to date: a button for every workspace, then the "New
+     * workspace" button. Buttons are made once per workspace and reused.
+     */
+    private void refreshWorkspaceButtons()
     {
-        return Oscillabstract.createDefaultWorkspace(oscState);
+        if (workspaceButtons == null || gui == null)
+        {
+            return; // Before the UI is built; setup() calls this again once it is
+        }
+        for (Workspace workspace : oscillabstract.getWorkspaces())
+        {
+            workspaceButtonMap.computeIfAbsent(workspace, w -> gui.addButton("Workspace button " + w.getName())
+                                                                  .setTitle(w.getName())
+                                                                  .setPressAction(
+                                                                      () -> oscillabstract.activateWorkspace(w))
+                                                                  .setSize(200, 50)
+                                                                  .setGroupIndex(
+                                                                      UIBuilder.Tab.OSCILLABSTRACT.ordinal()));
+        }
+        workspaceButtons.clear();
+        workspaceButtonMap.values().forEach(workspaceButtons::addElement);
+    }
+
+    @Override
+    public void setup()
+    {
+        surface.setResizable(true);
+
+        drop = new SDrop(this);
+        initialiseState(oscState, this, "Arial", drop);
+        oscState.setModalHandler(this::showModal);
+        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
+        // user
+        oscillabstract = new Oscillabstract();
+
+        for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
+        {
+            LaserOutputWrapper laser = createOutput(output);
+            setBounds(output.getBounds(), laser.getWrappedOutput());
+            outputs.put(output.getAlias(), laser);
+        }
+        for (Settings.OutputSettings output : settings.getLsxOutputs())
+        {
+            outputs.put(UUID.randomUUID().toString(), createOutput(output));
+        }
+
+        audioProcessor = new AudioProcessor(this);
+        loadSourcesFromSettings();
+
+        gui = new GUI(this);
+        // UI
+
+        controlP5 = new ControlP5(this, getFont(36));
+        uiConfig = new UIConfig(this);
+        network = shapeToPGraphic(44, 44, uiConfig.getIdleColor(), uiConfig.getForegroundColor(),
+            loadIconShape("network").orElse(new PShape()));
+        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("next").orElse(new PShape()));
+        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("previous").orElse(new PShape()));
+        buildUI(controlP5, gui, this);
+        ensureModifySourceButtons();
+        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
+        sourceSelectionDialog = new SourceSelectionDialog(this);
+        prevWidth = width;
+        prevHeight = height;
+        activateTab(UIBuilder.Tab.DEFAULT);
+        matrix.enable(0, 4);
+        sizeOscillabstractPanel();
+        hint(ENABLE_DEPTH_TEST);
+    }
+
+    /**
+     * Shows a modal on top of everything, replacing one that's already open.
+     */
+    public void showModal(Modal modal)
+    {
+        closeOscillabstractModal();
+        oscModal = modal;
+    }
+
+    private void buildDefaultSettings()
+    {
+        Settings.EtherdreamOutputSettings etherdreamOutputSettings = new Settings.EtherdreamOutputSettings();
+        etherdreamOutputSettings.setAlias("D88039AAE23F");
+        etherdreamOutputSettings.setIntensity(0.2f);
+        settings.getEtherdreamOutputs().add(etherdreamOutputSettings);
+
+        SourceSettings ildaSource = new IldaFolderPlayerSourceWrapper.IldaFolderPlayerSettings(
+            "C:\\Users\\Florian\\ILDA\\Live");
+
+        SourceSettings audioSource = new AudioEffectsSourceWrapper.AudioEffectsSettings(0);
+        SourceSettings beamSource  = new BeamSourceWrapper.BeamSourceSettings(0);
+        // No Oscillabstract source by default: that would need a workspace, and there are none to start with
+        settings.setSources(new ArrayList<>(List.of(ildaSource, audioSource, beamSource)));
+
+        settings.setMidiMatrixInputDevice("MIDIIN2 (Launchpad Pro)");
+        settings.setMidiMatrixOutputDevice("MIDIOUT3 (Launchpad Pro)");
+        settings.setMidiControlDevice("nanoKONTROL2");
+
+        settings.getMidiMap().put(new ChannelAndNote(0, 7), "Chase speed");
+        settings.getMidiMap().put(new ChannelAndNote(0, 23), "First chase row");
+        settings.getMidiMap().put(new ChannelAndNote(1, 12), "waveformHue");
+        settings.getMidiMap().put(new ChannelAndNote(0, 0), "Playback speed");
+        settings.getMidiMap().put(new ChannelAndNote(0, 32), "Beam one");
+        settings.getMidiMap().put(new ChannelAndNote(0, 48), "Beam two");
+        settings.getMidiMap().put(new ChannelAndNote(0, 64), "Beam three");
+    }
+
+    private void drawOscillabstract()
+    {
+        hint(DISABLE_DEPTH_MASK);
+        fill(0);
+        noStroke();
+        rect(oscX, oscY, oscWidth, oscHeight);
+        // Keep the mouse away from the workspace while a modal is open on top of it
+        boolean pressed = oscState.isMousePressed();
+        if (oscModal != null) {
+            oscState.setMousePressed(false);
+        }
+        oscillabstract.update(oscState, this.g);
+        oscState.setMousePressed(pressed);
+        image(oscillabstractViewport, 0, 0);
+
+        // Mark the selected workspace in the list, and say what to do when none is
+        Workspace active = oscillabstract.getActiveWorkspace();
+        workspaceButtonMap.forEach((workspace, button) ->
+            button.setTitle(workspace == active ? "> " + workspace.getName() : workspace.getName()));
+        if (active == null)
+        {
+            fill(uiConfig.getFontColor(), 150);
+            textFont(getFont(24));
+            textAlign(CENTER, CENTER);
+            text(oscillabstract.getWorkspaces().isEmpty()
+                    ? "No workspaces yet. Create one with the + button on the left."
+                    : "Select a workspace on the left.",
+                oscX + oscWidth / 2f, oscY + oscHeight / 2f);
+        }
+    }
+
+    /**
+     * Goes to the Oscillabstract tab, with the given workspace selected.
+     */
+    public void showWorkspace(Workspace workspace)
+    {
+        oscillabstract.activateWorkspace(workspace);
+        activateUITab(UIBuilder.Tab.OSCILLABSTRACT);
+    }
+
+    /**
+     * Asks for confirmation, then deletes the workspace selected in the Oscillabstract tab. The question says which
+     * matrix rows are affected.
+     */
+    public void confirmDeleteActiveWorkspace()
+    {
+        Workspace workspace = oscillabstract.getActiveWorkspace();
+        if (workspace == null)
+        {
+            return;
+        }
+        StringBuilder message = new StringBuilder("Delete \"" + workspace.getName()
+            + "\"? Everything in it is lost; this can't be undone.");
+        for (int row = 0; row < matrix.getRows(); row++)
+        {
+            if (matrix.getSource(row) instanceof OscillabstractSourceWrapper wrapper && wrapper.usesWorkspace(
+                workspace))
+            {
+                message.append("\n\nRow ").append(row + 1).append(" plays this workspace. ")
+                       .append(wrapper.getWorkspaceCount() > 1
+                           ? "It will switch to another of its workspaces."
+                           : "It will become empty.");
+            }
+        }
+        showModal(new ConfirmationModal("Delete workspace", message.toString(), "Delete",
+            () -> deleteWorkspace(workspace)));
+    }
+
+    /**
+     * Deletes a workspace: matrix rows that play it switch to another of their workspaces, or become empty when it
+     * was their only one; then it's removed from Oscillabstract and from the list.
+     */
+    public void deleteWorkspace(Workspace workspace)
+    {
+        for (int row = 0; row < matrix.getRows(); row++)
+        {
+            if (matrix.getSource(row) instanceof OscillabstractSourceWrapper wrapper
+                && !wrapper.removeWorkspace(workspace))
+            {
+                matrix.setSource(row, new EmptySourceWrapper());
+            }
+        }
+        oscillabstract.removeWorkspace(workspace);
+        GuiButton button = workspaceButtonMap.remove(workspace);
+        if (button != null)
+        {
+            gui.elements.remove(button);
+        }
+        refreshWorkspaceButtons();
+        log("Deleted workspace " + workspace.getName());
     }
 
     private void initOscillabstract()
     {
-        workspaceButtons.clear();
-        oscillabstract.getWorkspaces().forEach(workspace -> workspaceButtons.addElement(gui.addButton(
-            workspace.getName()).setTitle(workspace.getName()).setPressAction(
-            () -> oscillabstract.activateWorkspace(workspace)).setSize(200, 50)));
+        refreshWorkspaceButtons();
     }
 
     public void activateUITab(UIBuilder.Tab tab)
@@ -1253,10 +1420,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             }
             case AUDIO -> applySource(row, new AudioEffectsSourceWrapper(this));
             case BEAMS -> applySource(row, new BeamSourceWrapper(this));
-            case OSCILLABSTRACT ->
-                applySource(row, new OscillabstractSourceWrapper(this).setSettings(
-                    new OscillabstractSourceWrapper.OscillabstractSourceSettings(
-                        List.of(createDefaultWorkspace()))));
+            // Always a new workspace of its own, which becomes the selected one in the Oscillabstract tab
+            case OSCILLABSTRACT -> applySource(row,
+                new OscillabstractSourceWrapper(this, List.of(createWorkspace(true))));
             case EMPTY -> applySource(row, new EmptySourceWrapper());
         }
     }

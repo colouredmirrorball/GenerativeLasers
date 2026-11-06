@@ -81,7 +81,15 @@ public class GuiMultipleImagesButton extends GuiButton
         {
             image = images[2];
         }
-        graphics.image(image, x, y);
+        if (width > 0 && height > 0)
+        {
+            // Scaled to the current size, which can follow a size calculator from frame to frame
+            graphics.image(image, x, y, width, height);
+        }
+        else
+        {
+            graphics.image(image, x, y);
+        }
     }
 
     @Override

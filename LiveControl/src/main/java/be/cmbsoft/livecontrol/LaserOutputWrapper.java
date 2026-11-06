@@ -34,7 +34,8 @@ public class LaserOutputWrapper
             parent.fill(255, 0, 0);
         }
         parent.rect(x - 2, y - 2, w + 4, h + 4);
-        if (renderer == null)
+        // Recreated when the requested size changes (the matrix scales its cells to the window)
+        if (renderer == null || renderer.width != w || renderer.height != h)
         {
             renderer = parent.createGraphics(w, h, PConstants.P3D);
         }

@@ -40,9 +40,18 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     public static final int MIN_OUTPUTS     = 1;
     public static final int MAX_OUTPUTS     = 8;
 
-    public static final int DEFAULT_PADDING        = 15;
-    public static final int DEFAULT_ELEMENT_HEIGHT = 80;
-    public static final int DEFAULT_OFFSET_Y       = 200;
+    // Layout. Cells are square and scale with the window (see updateLayout()), between these sizes. At the maximum
+    // the layout is the original one: 80 px cells, 15 px apart.
+    public static final  int   MAX_CELL_SIZE  = 80;
+    public static final  int   MIN_CELL_SIZE  = 12;
+    private static final float PADDING_RATIO  = 15f / 80f;
+    private static final int   SOURCE_X       = 250; // left edge of the source previews
+    private static final int   GRID_GAP_X     = 70;  // source preview to first column, room for the next arrow
+    private static final int   TOP            = 80;  // top of the effect/output header row, below the tabs
+    private static final int   HEADER_GAP     = 40;  // header row to first matrix row, room for the point count
+    private static final int   BOTTOM_MARGIN  = 20;
+    private static final int   RIGHT_RESERVED = 320; // the chase and flash buttons on the right
+    private static final int   ARROW_SIZE     = 20;
 
     public interface MatrixListener
     {
@@ -54,12 +63,10 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     private final List<Effect>                          modifiers     = new ArrayList<>();
     private final Optimiser                             optimiser;
     private final List<MatrixListener>                  listeners     = new ArrayList<>();
-    private final int                                   offsetX       = 250;
-    private final int                                   offsetY       = DEFAULT_OFFSET_Y;
-    private final int                                   elementWidth  = 80;
-    private final int                                   elementHeight = DEFAULT_ELEMENT_HEIGHT;
-    private final int                                   padding       = DEFAULT_PADDING;
     private       boolean                               flashMode     = true;
+    // Current layout, see updateLayout()
+    private int cellSize = MAX_CELL_SIZE;
+    private int padding  = Math.round(MAX_CELL_SIZE * PADDING_RATIO);
 
     private final IldaFrame emptyDebugFrame;
     // Everything below depends on the size and is replaced as a whole by resize(). MIDI input arrives on another
@@ -204,8 +211,8 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
                 newVisualisation[row] = sourceVisualisation[row];
                 if (Math.min(oldEffects, newEffects) >= 0) System.arraycopy(oldMatrix[row], 0, newMatrix[row], 0,
                     Math.min(oldEffects, newEffects));
-                if (Math.min(oldOutputs, newOutputs) >= 0) System.arraycopy(oldMatrix[row], oldEffects + 0,
-                    newMatrix[row], newEffects + 0, Math.min(oldOutputs, newOutputs));
+                if (Math.min(oldOutputs, newOutputs) >= 0) System.arraycopy(oldMatrix[row], oldEffects,
+                    newMatrix[row], newEffects, Math.min(oldOutputs, newOutputs));
             }
             else
             {
@@ -329,35 +336,80 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         }
     }
 
+    /**
+     * Picks the cell size so the whole matrix, with its source column and header row, fits in the window next to the
+     * buttons on the right. Never larger than MAX_CELL_SIZE, never smaller than MIN_CELL_SIZE (with a lot of rows or
+     * columns in a small window, it can then still run off the edge).
+     */
+    public void updateLayout(int windowWidth, int windowHeight)
+    {
+        int rows    = getRows();
+        int columns = effects + outputs;
+        // Width:  SOURCE_X + cell + GRID_GAP_X + columns * cell + (columns - 1) * padding <= width - RIGHT_RESERVED
+        // Height: TOP + cell + HEADER_GAP + rows * cell + (rows - 1) * padding <= height - BOTTOM_MARGIN
+        // with padding = cell * PADDING_RATIO
+        float byWidth = (windowWidth - RIGHT_RESERVED - SOURCE_X - GRID_GAP_X)
+            / (1 + columns + (columns - 1) * PADDING_RATIO);
+        float byHeight = (windowHeight - TOP - HEADER_GAP - BOTTOM_MARGIN)
+            / (1 + rows + (rows - 1) * PADDING_RATIO);
+        cellSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, (int) Math.min(byWidth, byHeight)));
+        padding = Math.max(2, Math.round(cellSize * PADDING_RATIO));
+    }
+
+    public int getCellSize()
+    {
+        return cellSize;
+    }
+
+    /**
+     * Top of a matrix row (and of its source preview) in the current layout.
+     */
+    public int getRowY(int row)
+    {
+        return getGridY() + row * (cellSize + padding);
+    }
+
+    private int getGridX()
+    {
+        return SOURCE_X + cellSize + GRID_GAP_X;
+    }
+
+    private int getGridY()
+    {
+        return TOP + cellSize + HEADER_GAP;
+    }
+
     public void display(LiveControl parent)
     {
+        updateLayout(parent.width, parent.height);
+        int size = cellSize;
         drawSources(parent);
-        int x = offsetX + 150;
-        int y = offsetY - 120;
+        int x = getGridX();
+        int y = TOP;
         for (int i = 0; i < effects; i++)
         {
             if (i < modifiers.size())
             {
                 Effect modifier = modifiers.get(i);
-                drawModifier(parent, modifier, x, y, elementWidth, elementHeight);
+                drawModifier(parent, modifier, x, y, size, size);
             }
-            x += elementWidth + padding;
+            x += size + padding;
         }
         for (int i = 0; i < outputs; i++)
         {
             LaserOutputWrapper output = outputProvider.apply(i);
-            output.display(parent, x, y, elementWidth, elementHeight);
-            x += elementWidth + padding;
+            output.display(parent, x, y, size, size);
+            x += size + padding;
         }
-        x = offsetX + 150;
-        y = offsetY;
         parent.stroke(parent.getUiConfig().getForegroundColor());
         boolean[][] theMatrix = matrix;
         for (int i = 0; i < theMatrix.length; i++)
         {
+            x = getGridX();
+            y = getRowY(i);
             for (int j = 0; j < theMatrix[i].length; j++)
             {
-                if (parent.isMouseClicked() && parent.isMouseOver(x, y, x + elementWidth, y + elementHeight))
+                if (parent.isMouseClicked() && parent.isMouseOver(x, y, x + size, y + size))
                 {
                     toggleAndPublish(i, j);
                     parent.releaseMouse();
@@ -370,11 +422,9 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
                 {
                     parent.fill(0);
                 }
-                parent.rect(x, y, elementWidth, elementHeight);
-                x += elementWidth + 15;
+                parent.rect(x, y, size, size);
+                x += size + padding;
             }
-            x = offsetX + 150;
-            y += elementHeight + 15;
         }
     }
 
@@ -404,21 +454,23 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
 
     private void drawSources(LiveControl parent)
     {
-        int x = offsetX;
-        int y = offsetY;
-        int w = elementWidth;
-        int h = elementHeight;
+        int x = SOURCE_X;
+        int w = cellSize;
+        int h = cellSize;
         int i = 0;
         PGraphics[] visualisations = sourceVisualisation;
         for (SourceWrapper wrapper : sources)
         {
+            int y = getRowY(i);
             Source source = wrapper.source;
-            if (visualisations[i] == null)
+            // Recreated when the cell size changes
+            if (visualisations[i] == null || visualisations[i].width != w || visualisations[i].height != h)
             {
                 visualisations[i] = parent.createGraphics(w, h, P3D);
             }
-            parent.image(parent.previousIcon, x - 27, y + 30);
-            parent.image(parent.nextIcon, x + w + 7, y + 30);
+            float arrowY = y + (h - ARROW_SIZE) / 2f;
+            parent.image(parent.previousIcon, x - 27, arrowY);
+            parent.image(parent.nextIcon, x + w + 7, arrowY);
             if (parent.isMouseClicked())
             {
 
@@ -450,7 +502,6 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
             parent.noStroke();
             parent.rect(x - 3, y - 3, w + 6, h + 6, 2);
             parent.image(visualisation, x, y);
-            y += h + padding;
             i++;
         }
     }
