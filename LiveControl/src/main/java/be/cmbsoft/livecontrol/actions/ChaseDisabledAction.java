@@ -1,6 +1,8 @@
 package be.cmbsoft.livecontrol.actions;
 
 import be.cmbsoft.livecontrol.LiveControl;
+import cmbsoft.cgui.widgets.actions.IAction;
+import cmbsoft.cgui.widgets.actions.UndoableAction;
 
 public class ChaseDisabledAction extends UndoableAction implements IAction
 {

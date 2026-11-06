@@ -35,20 +35,12 @@ import be.cmbsoft.laseroutput.OutputOption;
 import be.cmbsoft.laseroutput.etherdream.Etherdream;
 import be.cmbsoft.laseroutput.etherdream.EtherdreamSource;
 import be.cmbsoft.laseroutput.etherdream.EtherdreamStatus;
-import be.cmbsoft.livecontrol.actions.IAction;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
 import be.cmbsoft.livecontrol.actions.ReplaceSourceAction;
-import be.cmbsoft.livecontrol.actions.UndoableAction;
 import be.cmbsoft.livecontrol.chase.Chaser;
 import be.cmbsoft.livecontrol.fx.EffectConfigurator;
 import be.cmbsoft.livecontrol.fx.EffectConfiguratorContainer;
 import be.cmbsoft.livecontrol.fx.Parameter;
-import be.cmbsoft.livecontrol.gui.AnchoredPositionCalculator;
-import be.cmbsoft.livecontrol.gui.GUI;
-import be.cmbsoft.livecontrol.gui.GUIContainer;
-import be.cmbsoft.livecontrol.gui.GuiButton;
-import be.cmbsoft.livecontrol.gui.GuiElement;
-import be.cmbsoft.livecontrol.gui.GuiLinearLayout;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
 import be.cmbsoft.livecontrol.settings.ChannelAndNote;
 import be.cmbsoft.livecontrol.settings.Settings;
@@ -63,11 +55,16 @@ import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
 import be.cmbsoft.livecontrol.ui.UIConfig;
+import cmbsoft.cgui.widgets.GUI;
+import cmbsoft.cgui.widgets.GUIContainer;
+import cmbsoft.cgui.widgets.GuiButton;
+import cmbsoft.cgui.widgets.GuiElement;
+import cmbsoft.cgui.widgets.GuiLinearLayout;
+import cmbsoft.cgui.widgets.GuiTabBar;
+import cmbsoft.cgui.widgets.actions.IAction;
+import cmbsoft.cgui.widgets.actions.UndoableAction;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
-import controlP5.ControlEvent;
-import controlP5.ControlP5;
-import controlP5.ControllerInterface;
 import processing.core.PApplet;
 import processing.core.PFont;
 import processing.core.PGraphics;
@@ -121,17 +118,15 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final int            oscPadding = 10;
 
     //UI
-    private ControlP5                                               controlP5;
-    private GUI                                                     gui;
-    private PGraphics                                               defaultIcon;
-    private int                                                     prevWidth;
-    private int                                                     prevHeight;
-    private boolean                                                 mouseClicked  = false;
-    private boolean                                                 mouseReleased = false;
-    private boolean                                                 mouseDragged;
-    private UIConfig                                                uiConfig;
-    private UIBuilder.Tab                                           activeTab     = UIBuilder.Tab.DEFAULT;
-    private Map<ControllerInterface<?>, AnchoredPositionCalculator> uiPositions;
+    private GUI           gui;
+    private GuiTabBar     tabBar;
+    private int           prevWidth;
+    private int           prevHeight;
+    private boolean       mouseClicked  = false;
+    private boolean       mouseReleased = false;
+    private boolean       mouseDragged;
+    private UIConfig      uiConfig;
+    private UIBuilder.Tab activeTab     = UIBuilder.Tab.DEFAULT;
 
     // I/O
     private SDrop drop;
@@ -425,18 +420,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    public void updateUIPositions()
-    {
-        for (Map.Entry<ControllerInterface<?>, AnchoredPositionCalculator> entry : uiPositions.entrySet())
-        {
-            ControllerInterface<?>     controller = entry.getKey();
-            AnchoredPositionCalculator position   = entry.getValue();
-            PVector updated = position.updatePosition(this, controller.getWidth(),
-                controller.getHeight());
-            controller.setPosition(updated.x, updated.y);
-        }
-    }
-
     private void processLasers()
     {
         chaser.update();
@@ -562,7 +545,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         {
             prevWidth = width;
             prevHeight = height;
-            updateUIPositions();
             sizeOscillabstractPanel();
         }
 
@@ -1039,7 +1021,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         gui = new GUI(this);
         // UI
 
-        controlP5 = new ControlP5(this, getFont(36));
         uiConfig = new UIConfig(this);
         network = shapeToPGraphic(44, 44, uiConfig.getIdleColor(), uiConfig.getForegroundColor(),
             loadIconShape("network").orElse(new PShape()));
@@ -1047,7 +1028,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             loadIconShape("next").orElse(new PShape()));
         previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
             loadIconShape("previous").orElse(new PShape()));
-        buildUI(controlP5, gui, this);
+        tabBar = buildUI(gui, this);
         ensureModifySourceButtons();
         refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
         sourceSelectionDialog = new SourceSelectionDialog(this);
@@ -1195,12 +1176,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     public void activateUITab(UIBuilder.Tab tab)
     {
-        // Look up by id (set to the enum ordinal in UIBuilder): getTab(name) would silently create a new tab
-        // on a name mismatch, e.g. DEFAULT whose ControlP5 name is "default" but title is "Play".
-        controlP5.getWindow().getTabs().get().stream()
-                 .filter(controller -> controller instanceof controlP5.Tab && controller.getId() == tab.ordinal())
-                 .findFirst()
-                 .ifPresent(controller -> ((controlP5.Tab) controller).bringToFront());
+        tabBar.setActiveTab(tab.ordinal());
         UIBuilder.activateTab(gui, tab, this);
     }
 
@@ -1391,55 +1367,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    public void setUIPositions(Map<ControllerInterface<?>, AnchoredPositionCalculator> positions)
-    {
-        this.uiPositions = positions;
-    }
-
     public AudioProcessor getAudioProcessor()
     {
         return audioProcessor;
-    }
-
-    public PImage[] getIcons(String key, int width, int height, int backgroundColor, int foregroundColor,
-        int activeColor)
-    {
-        return loadIconShape(key).map(shape ->
-        {
-            PGraphics def = shapeToPGraphic(width, height, backgroundColor, foregroundColor, shape);
-            PGraphics active = createGraphics(width, height);
-            active.beginDraw();
-            active.background(activeColor);
-            active.fill(foregroundColor);
-            active.shape(shape, 0, 0, width, height);
-            active.endDraw();
-            return new PImage[]{def, active, active, active};
-        }).orElse(new PImage[]{getDefaultIcon()});
-    }
-
-    private PGraphics getDefaultIcon()
-    {
-        if (defaultIcon == null)
-        {
-            defaultIcon = createGraphics(20, 20);
-            defaultIcon.beginDraw();
-            defaultIcon.background(255);
-            defaultIcon.stroke(255, 0, 0);
-            defaultIcon.strokeWeight(5);
-            defaultIcon.line(1, 1, 20, 20);
-            defaultIcon.line(20, 1, 1, 20);
-            defaultIcon.endDraw();
-        }
-        return defaultIcon;
-    }
-
-    // Reflexive usage by ControlP5
-    public void controlEvent(ControlEvent theControlEvent)
-    {
-        if (theControlEvent.isTab())
-        {
-            UIBuilder.activateTab(gui, UIBuilder.Tab.values()[theControlEvent.getTab().getId()], this);
-        }
     }
 
     public void enableChase(int chaseIndex)

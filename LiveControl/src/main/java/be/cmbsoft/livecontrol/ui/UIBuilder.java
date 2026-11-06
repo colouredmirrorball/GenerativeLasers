@@ -1,8 +1,5 @@
 package be.cmbsoft.livecontrol.ui;
 
-import java.util.HashMap;
-import java.util.Map;
-
 import be.cmbsoft.livecontrol.LiveControl;
 import be.cmbsoft.livecontrol.Matrix;
 import be.cmbsoft.livecontrol.actions.AddOutput;
@@ -10,25 +7,24 @@ import be.cmbsoft.livecontrol.actions.ChaseDisabledAction;
 import be.cmbsoft.livecontrol.actions.ChaseEnabledAction;
 import be.cmbsoft.livecontrol.actions.FlashDisabledAction;
 import be.cmbsoft.livecontrol.actions.FlashEnabledAction;
-import be.cmbsoft.livecontrol.gui.AnchoredPositionCalculator;
-import be.cmbsoft.livecontrol.gui.GUI;
-import be.cmbsoft.livecontrol.gui.GUIContainer;
-import be.cmbsoft.livecontrol.gui.GuiElement;
-import be.cmbsoft.livecontrol.gui.GuiLinearLayout;
-import be.cmbsoft.livecontrol.gui.PositionCalculator;
-import controlP5.ControlP5;
-import controlP5.ControllerInterface;
-import controlP5.Textarea;
+import cmbsoft.cgui.widgets.AnchoredPositionCalculator;
+import cmbsoft.cgui.widgets.GUI;
+import cmbsoft.cgui.widgets.GUIContainer;
+import cmbsoft.cgui.widgets.GuiElement;
+import cmbsoft.cgui.widgets.GuiLinearLayout;
+import cmbsoft.cgui.widgets.GuiTabBar;
+import cmbsoft.cgui.widgets.PositionCalculator;
 import processing.core.PVector;
 
 import static be.cmbsoft.livecontrol.LiveControl.log;
-import static be.cmbsoft.livecontrol.ui.PositionType.UPPER_LEFT_ANCHOR;
-import static be.cmbsoft.livecontrol.ui.PositionType.UPPER_RIGHT_ANCHOR;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.ABOUT;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.DEFAULT;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.OSCILLABSTRACT;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.OUTPUTS;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.SETTINGS;
+import static cmbsoft.cgui.widgets.GuiElement.GLOBAL_GROUP;
+import static cmbsoft.cgui.widgets.PositionType.UPPER_LEFT_ANCHOR;
+import static cmbsoft.cgui.widgets.PositionType.UPPER_RIGHT_ANCHOR;
 
 public class UIBuilder
 {
@@ -37,6 +33,30 @@ public class UIBuilder
     private static final int MODIFY_SOURCE_BUTTON_SIZE = 64;
     private static final int WORKSPACE_ICON_SIZE       = 48;
     private static final int WORKSPACE_TOOLBAR_Y       = 100;
+    private static final int TAB_HEIGHT     = 64;
+    private static final int TAB_PADDING    = 24;
+    private static final int TAB_FONT_SIZE  = 32;
+    private static final int UNDO_REDO_SIZE = 64;
+
+    private static final String REPOSITORY_URL = "https://github.com/colouredmirrorball/GenerativeLasers";
+    private static final String ABOUT_TEXT     = """
+        Generative Lasers - LiveControl
+        
+        LiveControl is an open-source tool for real-time manipulation of generative laser\s
+        visuals. It lets you trigger chases, manage outputs, and shape oscillabstract\s
+        workspaces with performance-focused ergonomics.
+        
+        Core ideas:
+         • Fast access to live parameters
+         • Modular outputs for flexible routing
+         • Extensible actions & workspaces
+        
+        Useful links (see buttons below):
+         • Project Repository
+         • Documentation
+         • Issue Tracker
+        
+        Thank you for using Generative Lasers. Contributions and feedback are welcome!""";
 
     // Settings tab layout, shared with LiveControl.drawSettings() which draws the labels and values
     public static final int      SETTINGS_LABEL_X     = 40;
@@ -48,12 +68,55 @@ public class UIBuilder
     public static final int      SETTINGS_PLUS_X      = SETTINGS_VALUE_X + 50;
     public static final String[] MATRIX_SIZE_LABELS   = {"Sources (rows)", "Effects", "Outputs"};
 
-    private static void configurePlayTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
+    /**
+     * Builds the UI and returns the tab bar.
+     */
+    public static GuiTabBar buildUI(GUI gui, LiveControl parent)
     {
-        controlP5.Tab play = controlP5.getTab("default");
-        play.setTitle("Play").setHeight(tabHeight).addListener(listener -> activateTab(gui, DEFAULT, parent))
-            .activateEvent(true).setId(DEFAULT.ordinal());
+        GuiTabBar tabBar = gui.addTabBar()
+                              .addTab("Play", DEFAULT.ordinal())
+                              .addTab("Outputs", OUTPUTS.ordinal())
+                              .addTab("Oscillabstract", OSCILLABSTRACT.ordinal())
+                              .addTab("Settings", SETTINGS.ordinal())
+                              .addTab("About", ABOUT.ordinal())
+                              .setTabHeight(TAB_HEIGHT)
+                              .setPadding(TAB_PADDING)
+                              .setFontSize(TAB_FONT_SIZE)
+                              .setTabActivatedAction(index -> activateTab(gui, Tab.values()[index], parent));
 
+        configurePlayTab(gui, parent);
+
+        configureOutputsTab(gui, parent);
+
+        configureOscillabstractTab(gui, parent);
+
+        configureSettingsTab(gui, parent);
+
+        configureAboutTab(gui, parent);
+
+        gui.addMultipleImagesButton("Undo", parent.getIcon("undo", UNDO_REDO_SIZE, UNDO_REDO_SIZE))
+           .setPosition(upperRight(84, 10))
+           .setInfoText("Undo")
+           .setPressAction(() -> parent.doAction(parent::undo))
+           .setGroupIndex(GLOBAL_GROUP);
+        gui.addMultipleImagesButton("Redo", parent.getIcon("redo", UNDO_REDO_SIZE, UNDO_REDO_SIZE))
+           .setPosition(upperRight(10, 10))
+           .setInfoText("Redo")
+           .setPressAction(() -> parent.doAction(parent::redo))
+           .setGroupIndex(GLOBAL_GROUP);
+
+        return tabBar;
+    }
+
+    public static void activateTab(GUI gui, Tab tab, LiveControl parent)
+    {
+        log("Activated tab: " + tab.name());
+        gui.showGroup(tab.ordinal());
+        parent.activateTab(tab);
+    }
+
+    private static void configurePlayTab(GUI gui, LiveControl parent)
+    {
         for (int index = 0; index < CHASES_AMOUNT; index++)
         {
             chaseButton(gui, parent, index);
@@ -64,7 +127,7 @@ public class UIBuilder
 
         gui.addToggle("Flash mode").setEnabledAction(() -> parent.doAction(new FlashEnabledAction(parent)))
            .setDisabledAction(() -> parent.doAction(new FlashDisabledAction(parent))).setPosition(
-               new be.cmbsoft.livecontrol.gui.PositionCalculator()
+               new PositionCalculator()
                {
                    @Override
                    public PVector updatePosition(GUIContainer parent, int width, int height)
@@ -74,73 +137,16 @@ public class UIBuilder
                }).setSize(256, 64).setInfoText("Toggle flash mode").setFontSize(32).setGroupIndex(DEFAULT.ordinal());
     }
 
-    public static void buildUI(ControlP5 cp5, GUI gui, LiveControl parent)
+    private static void configureOutputsTab(GUI gui, LiveControl parent)
     {
-        Map<ControllerInterface<?>, AnchoredPositionCalculator> positions = new HashMap<>();
-
-        controlP5.Tab.padding = 24;
-
-        int tabHeight = 64;
-        cp5.setTabEventsActive(true);
-        cp5.setColorBackground(parent.getUiConfig().getIdleColor());
-        cp5.setColorForeground(parent.getUiConfig().getForegroundColor());
-        cp5.setColorActive(parent.getUiConfig().getActiveColor());
-        cp5.setColorCaptionLabel(parent.getUiConfig().getFontColor());
-
-
-        controlP5.Tab global = cp5.getTab("global");
-
-        configurePlayTab(cp5, gui, parent, tabHeight);
-
-        configureOutputsTab(cp5, gui, parent, tabHeight);
-
-        configureOscillabstractTab(cp5, gui, parent, tabHeight);
-
-        configureSettingsTab(cp5, gui, parent, tabHeight);
-
-        configureAboutTab(cp5, gui, parent, tabHeight);
-
-        positions.put(cp5.addButton("Undo").addCallback(listener -> parent.doAction(parent::undo)).setImages(
-                             parent.getIcons("undo", 64, 64, parent.getUiConfig().getIdleColor(),
-                                 parent.getUiConfig().getForegroundColor(), parent.getUiConfig().getActiveColor())).moveTo(global)
-
-                         .setWidth(64).setHeight(64), upperRight(84, 10));
-        positions.put(cp5.addButton("Redo").addCallback(listener -> parent.doAction(parent::redo)).setImages(
-                             parent.getIcons("redo", 64, 64, parent.getUiConfig().getIdleColor(),
-                                 parent.getUiConfig().getForegroundColor(), parent.getUiConfig().getActiveColor())).moveTo(global)
-                         .setWidth(64).setHeight(64), upperRight(10, 10));
-
-        parent.setUIPositions(positions);
-        parent.updateUIPositions();
-    }
-
-    private static void configureSettingsTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
-    {
-        controlP5.Tab settings = controlP5.addTab("Settings").setHeight(tabHeight).addListener(
-            listener -> activateTab(gui, SETTINGS, parent)).activateEvent(true).setId(SETTINGS.ordinal());
-
-        for (int index = 0; index < MATRIX_SIZE_LABELS.length; index++)
-        {
-            matrixSizeStepper(gui, parent, index);
-        }
-    }
-
-    private static void configureOutputsTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
-    {
-        controlP5.Tab output = controlP5.addTab("Outputs").setHeight(tabHeight).addListener(
-            listener -> activateTab(gui, OUTPUTS, parent)).activateEvent(true).setId(OUTPUTS.ordinal());
-
         gui.addButton("Add output").setPosition(10, 100).setSize(256, 64).setInfoText("Add a new, unassigned output")
            .setFontSize(32).setGroupIndex(OUTPUTS.ordinal()).setPressAction(
                () -> parent.doAction(new AddOutput(parent)));
 
     }
 
-    private static void configureOscillabstractTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
+    private static void configureOscillabstractTab(GUI gui, LiveControl parent)
     {
-        controlP5.Tab oscillabstract = controlP5.addTab("Oscillabstract").setHeight(tabHeight).addListener(
-            listener -> activateTab(gui, OSCILLABSTRACT, parent)).activateEvent(true).setId(OSCILLABSTRACT.ordinal());
-
         // New / delete workspace, above the list. Delete acts on the selected workspace, so it's only there when one
         // is.
         gui.addMultipleImagesButton("New workspace", parent.getIcon("add", WORKSPACE_ICON_SIZE, WORKSPACE_ICON_SIZE))
@@ -198,69 +204,43 @@ public class UIBuilder
            .setGroupIndex(SETTINGS.ordinal());
     }
 
-    private static void configureAboutTab(ControlP5 controlP5, GUI gui, LiveControl parent, int tabHeight)
+    private static void configureSettingsTab(GUI gui, LiveControl parent)
     {
-        controlP5.Tab about = controlP5.addTab("About").setHeight(tabHeight).addListener(
-            listener -> activateTab(gui, ABOUT, parent)).activateEvent(true).setId(ABOUT.ordinal());
-
-        // Add multiline descriptive text
-        Textarea aboutText = controlP5.addTextarea("AboutText").setPosition(40, 100).setSize(parent.width - 40, 420)
-                                      .setFont(parent.createFont("Arial", 18)).setLineHeight(24).setColor(
-                parent.getUiConfig().getFontColor()).setColorBackground(parent.getUiConfig().getIdleColor())
-                                      .setColorForeground(parent.getUiConfig().getForegroundColor()).setText("""
-                Generative Lasers - LiveControl
-                
-                LiveControl is an open-source tool for real-time manipulation of generative laser\s
-                visuals. It lets you trigger chases, manage outputs, and shape oscillabstract\s
-                workspaces with performance-focused ergonomics.
-                
-                Core ideas:
-                 • Fast access to live parameters
-                 • Modular outputs for flexible routing
-                 • Extensible actions & workspaces
-                
-                Useful links (see buttons below):
-                 • Project Repository
-                 • Documentation
-                 • Issue Tracker
-                
-                Thank you for using Generative Lasers. Contributions and feedback are welcome!""");
-        aboutText.moveTo(about);
-
-        // Clickable URL buttons
-        controlP5.addButton("Project Repository").setPosition(20, 540).setSize(240, 40).moveTo(about).setFont(
-            parent.getFont(18)).addCallback(e ->
+        for (int index = 0; index < MATRIX_SIZE_LABELS.length; index++)
         {
-            if (e.getAction() == ControlP5.ACTION_PRESS)
-            {
-                parent.link("https://github.com/colouredmirrorball/GenerativeLasers");
-            }
-        });
+            matrixSizeStepper(gui, parent, index);
+        }
+    }
 
-        controlP5.addButton("Documentation").setPosition(280, 540).setSize(240, 40).moveTo(about).setFont(
-            parent.getFont(18)).addCallback(e ->
-        {
-            if (e.getAction() == ControlP5.ACTION_PRESS)
-            {
-                parent.link("https://github.com/colouredmirrorball/GenerativeLasers");
-            }
-        });
+    private static void configureAboutTab(GUI gui, LiveControl parent)
+    {
+        gui.addLabel(ABOUT_TEXT)
+           .setPosition(40, 100)
+           .setSize(new PositionCalculator()
+           {
+               @Override
+               public PVector updatePosition(GUIContainer container, int width, int height)
+               {
+                   return new PVector(container.getWidth() - 80, 420);
+               }
+           })
+           .setFontSize(18)
+           .setLineHeight(24)
+           .setPadding(8)
+           .setTextColour(parent.getUiConfig().getFontColor())
+           .setBackgroundColour(parent.getUiConfig().getIdleColor())
+           .setGroupIndex(ABOUT.ordinal());
 
-        controlP5.addButton("Issue Tracker").setPosition(540, 540).setSize(240, 40).moveTo(about).setFont(
-            parent.getFont(18)).addCallback(e ->
-        {
-            if (e.getAction() == ControlP5.ACTION_PRESS)
-            {
-                parent.link("https://github.com/colouredmirrorball/GenerativeLasers/issues");
-            }
-        });
+        linkButton(gui, parent, "Project Repository", 40, REPOSITORY_URL);
+        linkButton(gui, parent, "Documentation", 300, REPOSITORY_URL);
+        linkButton(gui, parent, "Issue Tracker", 560, REPOSITORY_URL + "/issues");
     }
 
     private static void chaseButton(GUI gui, LiveControl parent, int index)
     {
         gui.addToggle("Chase " + index).setEnabledAction(() -> parent.doAction(new ChaseEnabledAction(parent, index)))
            .setDisabledAction(() -> parent.doAction(new ChaseDisabledAction(parent, index))).setPosition(
-               new be.cmbsoft.livecontrol.gui.PositionCalculator()
+               new PositionCalculator()
                {
                    @Override
                    public PVector updatePosition(GUIContainer parent, int width, int height)
@@ -317,18 +297,15 @@ public class UIBuilder
            .setGroupIndex(DEFAULT.ordinal());
     }
 
-    public static void activateTab(GUI gui, Tab tab, LiveControl parent)
+    private static void linkButton(GUI gui, LiveControl parent, String title, int x, String url)
     {
-        log("Activated tab: " + tab.name());
-        gui.elements.forEach(element ->
-        {
-            int groupIndex = element.getGroupIndex();
-//            if (groupIndex != 0)
-            {
-                element.setVisible(groupIndex == tab.ordinal());
-            }
-        });
-        parent.activateTab(tab);
+        gui.addButton(title)
+           .setPosition(x, 540)
+           .setSize(240, 40)
+           .setFontSize(18)
+           .setInfoText(url)
+           .setPressAction(() -> parent.link(url))
+           .setGroupIndex(ABOUT.ordinal());
     }
 
     public enum Tab

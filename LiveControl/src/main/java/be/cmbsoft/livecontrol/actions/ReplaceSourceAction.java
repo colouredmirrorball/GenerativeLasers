@@ -2,6 +2,7 @@ package be.cmbsoft.livecontrol.actions;
 
 import be.cmbsoft.livecontrol.Matrix;
 import be.cmbsoft.livecontrol.SourceWrapper;
+import cmbsoft.cgui.widgets.actions.UndoableAction;
 
 /**
  * Replaces the source of a matrix row. Undo restores the previous wrapper instance, so its state

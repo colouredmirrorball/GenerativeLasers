@@ -3,6 +3,7 @@ package be.cmbsoft.livecontrol.actions;
 import java.util.UUID;
 
 import be.cmbsoft.livecontrol.LiveControl;
+import cmbsoft.cgui.widgets.actions.UndoableAction;
 
 public class AddOutput extends UndoableAction
 {

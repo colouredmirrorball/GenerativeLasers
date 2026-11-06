@@ -5,14 +5,14 @@ import java.util.Optional;
 
 import be.cmbsoft.livecontrol.LiveControl;
 import be.cmbsoft.livecontrol.SourceWrapper;
-import be.cmbsoft.livecontrol.gui.GUI;
-import be.cmbsoft.livecontrol.gui.GUIContainer;
-import be.cmbsoft.livecontrol.gui.PositionCalculator;
 import be.cmbsoft.livecontrol.sources.AudioEffectsSourceWrapper;
 import be.cmbsoft.livecontrol.sources.BeamSourceWrapper;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
+import cmbsoft.cgui.widgets.GUI;
+import cmbsoft.cgui.widgets.GUIContainer;
+import cmbsoft.cgui.widgets.PositionCalculator;
 import processing.core.PConstants;
 import processing.core.PGraphics;
 import processing.core.PVector;
