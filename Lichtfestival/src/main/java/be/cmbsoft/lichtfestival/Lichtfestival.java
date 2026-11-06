@@ -64,12 +64,13 @@ public class Lichtfestival extends PApplet implements Receiver
     }
 
     {
+        // Intensity is a 0-1 fraction; the controller's 0-127 maps onto 0-254 out of 255, as before
         controls.put(new Noot(0, 2), intensity -> Optional.ofNullable(leftLaser)
             .map(laser -> laser.output)
-            .ifPresent(laserOutput -> laserOutput.setIntensity(2f * intensity)));
+            .ifPresent(laserOutput -> laserOutput.setIntensity(2f * intensity / 255f)));
         controls.put(new Noot(1, 2), intensity -> Optional.ofNullable(rightLaser)
             .map(laser -> laser.output)
-            .ifPresent(laserOutput -> laserOutput.setIntensity(2f * intensity)));
+            .ifPresent(laserOutput -> laserOutput.setIntensity(2f * intensity / 255f)));
         controls.put(new Noot(0, 3),
             value -> Optional.ofNullable(leftLaser).ifPresent(laser -> laser.setWriteoutEffect(value)));
         controls.put(new Noot(1, 3),
@@ -173,8 +174,8 @@ public class Lichtfestival extends PApplet implements Receiver
         if (settings.getEffectLocations() == null) {
             settings.setEffectLocations(new HashMap<>());
         }
-        leftLaser.output.setIntensity(255);
-        rightLaser.output.setIntensity(255);
+        leftLaser.output.setIntensity(1f);
+        rightLaser.output.setIntensity(1f);
         OptimisationSettings leftSettings = leftLaser.getRenderer().getOptimisationSettings();
         leftSettings.setBlankDwellAmount(16);
 
@@ -472,7 +473,7 @@ public class Lichtfestival extends PApplet implements Receiver
         boolean connected = laser.output.isConnected();
         fill(255);
         text(name + (connected ? "" : "dis") + "connected, " + pointCount + " points rendered, intensity: "
-            + laser.output.getIntensity(), 50, y);
+            + (int) (laser.output.getIntensity() * 255), 50, y);
         if (connected) {
             fill(0, 255, 0);
         } else {

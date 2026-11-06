@@ -12,10 +12,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Function;
 
+import org.apache.commons.collections4.queue.CircularFifoQueue;
+import org.jetbrains.annotations.NotNull;
+
 import be.cmbsoft.ilda.IldaPoint;
 import be.cmbsoft.ilda.OptimisationSettings;
-import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
-import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
 import be.cmbsoft.ildaviewer.ProgramState;
 import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
@@ -53,15 +54,12 @@ import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
-import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 import be.cmbsoft.livecontrol.ui.UIConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import controlP5.ControlEvent;
 import controlP5.ControlP5;
 import controlP5.ControllerInterface;
-import org.apache.commons.collections4.queue.CircularFifoQueue;
-import org.jetbrains.annotations.NotNull;
 import processing.core.PApplet;
 import processing.core.PFont;
 import processing.core.PGraphics;
@@ -70,24 +68,17 @@ import processing.core.PShape;
 import processing.core.PVector;
 import sojamo.drop.SDrop;
 
+import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
+import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
+import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
+
 public class LiveControl extends PApplet implements GUIContainer, EffectConfiguratorContainer
 {
 
 
-    private static final LaserOutputWrapper DUMMY_OUTPUT = new LaserOutputWrapper(new LaserOutput()
-    {
-        @Override
-        public void projectImpl(List<IldaPoint> points)
-        {
-
-        }
-
-        @Override
-        public boolean isConnected()
-        {
-            return false;
-        }
-    });
+    // Placeholders for matrix output columns without a laser behind them. One per column: they hold the frame they
+    // were last sent for their preview, so a shared one would show whatever the last column sent.
+    private final LaserOutputWrapper[] unassignedOutputs = createUnassignedOutputs();
 
     // Program control flow
     private final Settings                          settings;
@@ -145,6 +136,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public LiveControl()
     {
         Settings settings1;
+        boolean settingsLoaded = false;
         log("Hello there! This is Generative Lasers.");
         objectMapper = new ObjectMapper();
         SimpleModule customDeserialiserModule = new SimpleModule();
@@ -156,6 +148,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             if (settingsFile.exists())
             {
                 settings1 = objectMapper.readValue(settingsFile, Settings.class);
+                settingsLoaded = true;
             }
             else
             {
@@ -169,6 +162,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             log("Could not initialise settings...");
         }
         settings = settings1;
+        removeDuplicateEtherdreamOutputs(settings);
         OptimisationSettings optimisationSettings = new OptimisationSettings();
         optimisationSettings.setBlankDwell(true);
         optimisationSettings.setBlankDwellAmount(2);
@@ -176,9 +170,16 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         optimisationSettings.setMaxDistBlank(2);
         oscState = new ProgramState();
         oscState.setSettings(getDefaultSettings());
+        // Defaults only for a fresh start (no settings file, or one that couldn't be read), so they never overwrite
+        // saved settings. Applied here, before MIDI is set up from the settings.
+        if (!settingsLoaded)
+        {
+            buildDefaultSettings();
+        }
 
-
-        matrix = new Matrix(this::getSourceWrapperFromSettings, getOutputProvider(), optimisationSettings);
+        // The matrix starts out empty: the saved sources need things that only exist once setup() has run (the
+        // Oscillabstract instance, the audio processor, ...). setup() loads them, see loadSourcesFromSettings().
+        matrix = new Matrix(i -> new EmptySourceWrapper(), getOutputProvider(), optimisationSettings);
         effectConfigurator = new EffectConfigurator(this);
         midiContainer = new MidiDeviceContainer();
         matrix.addListener((i, j, matrix) ->
@@ -200,6 +201,34 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public static void error(Exception exception)
     {
         exception.printStackTrace();
+    }
+
+    /**
+     * Older versions added the default Etherdream output again on every start, so settings files can hold the same
+     * alias many times. Keeps one entry per alias: the first one, with the bounds of the first duplicate that has
+     * bounds if it has none itself. Entries without an alias are left alone.
+     */
+    private static void removeDuplicateEtherdreamOutputs(Settings settings)
+    {
+        Map<String, Settings.EtherdreamOutputSettings> kept = new HashMap<>();
+        settings.getEtherdreamOutputs().removeIf(output ->
+        {
+            String alias = output.getAlias();
+            if (alias == null)
+            {
+                return false;
+            }
+            Settings.EtherdreamOutputSettings first = kept.putIfAbsent(alias, output);
+            if (first == null)
+            {
+                return false;
+            }
+            if (first.getBounds() == null && output.getBounds() != null)
+            {
+                first.setBounds(output.getBounds());
+            }
+            return true;
+        });
     }
 
     private SourceWrapper getSourceWrapperFromSettings(Integer i)
@@ -228,7 +257,31 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     private Function<Integer, LaserOutputWrapper> getOutputProvider()
     {
-        return i -> i >= outputs.size() ? DUMMY_OUTPUT : outputs.values().stream().distinct().skip(i).iterator().next();
+        return i -> i >= outputs.size() ? unassignedOutputs[i] :
+            outputs.values().stream().distinct().skip(i).iterator().next();
+    }
+
+    private static LaserOutputWrapper[] createUnassignedOutputs()
+    {
+        LaserOutputWrapper[] unassigned = new LaserOutputWrapper[Matrix.OUTPUTS];
+        for (int i = 0; i < unassigned.length; i++)
+        {
+            unassigned[i] = new LaserOutputWrapper(new LaserOutput()
+            {
+                @Override
+                public void projectImpl(List<IldaPoint> points)
+                {
+                    // Nothing to send to
+                }
+
+                @Override
+                public boolean isConnected()
+                {
+                    return false;
+                }
+            });
+        }
+        return unassigned;
     }
 
     public static void main(String[] passedArgs)
@@ -286,10 +339,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             outputs.put(UUID.randomUUID().toString(), createOutput(output));
         }
 
-
-        buildDefaultSettings();
-
         audioProcessor = new AudioProcessor(this);
+        loadSourcesFromSettings();
 
         gui = new GUI(this);
         // UI
@@ -681,6 +732,18 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             existingBounds.setUpperLeft(new PVector(-1, -1));
         }
         persistBounds(laser, existingBounds);
+    }
+
+    /**
+     * Puts the sources from the settings in the matrix. Must run in setup(), after oscillabstract and audioProcessor
+     * exist: the source wrappers use them when they're created.
+     */
+    private void loadSourcesFromSettings()
+    {
+        for (int row = 0; row < Matrix.ROWS; row++)
+        {
+            matrix.setSource(row, getSourceWrapperFromSettings(row));
+        }
     }
 
     private void buildDefaultSettings()
