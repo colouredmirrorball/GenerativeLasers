@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.laseroutput.Bounds;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 
@@ -153,6 +154,19 @@ public class Settings
     public void setMatrixEffectTypes(List<String> matrixEffectTypes)
     {
         this.matrixEffectTypes = matrixEffectTypes == null ? new ArrayList<>() : matrixEffectTypes;
+    }
+
+    // The workspace of every effect column, null for columns that don't use one (only Oscillabstract effects do)
+    private List<Workspace> matrixEffectWorkspaces = new ArrayList<>();
+
+    public List<Workspace> getMatrixEffectWorkspaces()
+    {
+        return matrixEffectWorkspaces;
+    }
+
+    public void setMatrixEffectWorkspaces(List<Workspace> matrixEffectWorkspaces)
+    {
+        this.matrixEffectWorkspaces = matrixEffectWorkspaces == null ? new ArrayList<>() : matrixEffectWorkspaces;
     }
 
     public int getMatrixRows()

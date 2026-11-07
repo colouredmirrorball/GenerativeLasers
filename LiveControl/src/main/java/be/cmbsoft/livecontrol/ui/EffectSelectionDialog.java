@@ -4,25 +4,38 @@ import java.util.List;
 
 import be.cmbsoft.livecontrol.LiveControl;
 import be.cmbsoft.livecontrol.fx.EffectType;
+import be.cmbsoft.livecontrol.fx.OscillabstractEffect;
+import processing.core.PVector;
 
 
 /**
- * Lets the user pick the effect of one of the matrix effect columns.
+ * Lets the user pick the effect of one of the matrix effect columns, or edit the workspace of an Oscillabstract
+ * effect.
  */
 public class EffectSelectionDialog extends SelectionDialog<EffectType>
 {
 
-    private int column;
+    private int     column;
+    private boolean currentEditable;
 
     public EffectSelectionDialog(LiveControl parent)
     {
         super(parent, List.of(EffectType.values()));
+
+        gui.addButton("Edit")
+           .setPosition(relative((x, y) -> new PVector(
+               x + panelWidth() - PADDING - 2 * BUTTON_WIDTH - BUTTON_GAP, buttonY(y))))
+           .setSize(BUTTON_WIDTH, BUTTON_HEIGHT)
+           .setFontSize(28)
+           .setInfoText("Edit the workspace of this effect")
+           .addVisibility(ignored -> currentEditable)
+           .setPressAction(this::editCurrent);
     }
 
-    public void open(int column)
+    private void editCurrent()
     {
-        this.column = column;
-        openWith(EffectType.of(parent.getLaserMatrix().getEffect(column)).orElse(null));
+        close();
+        parent.editEffect(column);
     }
 
     @Override
@@ -35,6 +48,13 @@ public class EffectSelectionDialog extends SelectionDialog<EffectType>
     protected void onSelect(EffectType type)
     {
         parent.replaceEffect(column, type);
+    }
+
+    public void open(int column)
+    {
+        this.column = column;
+        currentEditable = parent.getLaserMatrix().getEffect(column) instanceof OscillabstractEffect;
+        openWith(EffectType.of(parent.getLaserMatrix().getEffect(column)).orElse(null));
     }
 
 }

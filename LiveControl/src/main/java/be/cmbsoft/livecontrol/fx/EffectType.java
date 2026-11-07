@@ -39,14 +39,16 @@ public enum EffectType implements SelectionOption
     }
 
     /**
-     * Makes a fresh effect of this type. Its parameters are registered through the configurator.
+     * Makes a fresh effect of this type. Its parameters are registered through the configurator. Not for
+     * OSCILLABSTRACT, which needs a workspace: see LiveControl.createEffect().
      */
     public Effect create(EffectConfigurator configurator)
     {
         return switch (this)
         {
             case STROBE -> new StrobeEffect(configurator);
-            case OSCILLABSTRACT -> new OscillabstractEffect();
+            case OSCILLABSTRACT -> throw new IllegalArgumentException(
+                "An Oscillabstract effect needs a workspace, see LiveControl.createEffect()");
             case NONE -> new TrivialEffect();
         };
     }

@@ -315,7 +315,7 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
             {
                 if (theMatrix[sourceIndex][effectIndex])
                 {
-                    points = theEffectSlots[effectIndex].apply(points);
+                    points = theEffectSlots[effectIndex].apply(sourceIndex, points);
                 }
             }
             theProcessedFrames.set(sourceIndex, points);

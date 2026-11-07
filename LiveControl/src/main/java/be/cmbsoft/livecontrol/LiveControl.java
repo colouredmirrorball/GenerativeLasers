@@ -43,7 +43,9 @@ import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.EffectConfigurator;
 import be.cmbsoft.livecontrol.fx.EffectConfiguratorContainer;
 import be.cmbsoft.livecontrol.fx.EffectType;
+import be.cmbsoft.livecontrol.fx.OscillabstractEffect;
 import be.cmbsoft.livecontrol.fx.Parameter;
+import be.cmbsoft.livecontrol.fx.TrivialEffect;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
 import be.cmbsoft.livecontrol.settings.ChannelAndNote;
 import be.cmbsoft.livecontrol.settings.Settings;
@@ -98,6 +100,31 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final Settings                          settings;
     private final File                              settingsFile = new File("settings.json");
     private final ObjectMapper                      objectMapper;
+    // Runs the workspace copies of Oscillabstract effects, see OscillabstractEffect
+    private final OscillabstractEffect.Host effectHost = new OscillabstractEffect.Host()
+    {
+        @Override
+        public void processWorkspace(Workspace workspace)
+        {
+            boolean pressed = oscState.isMousePressed();
+            oscState.setMousePressed(false);
+            oscillabstract.processWorkspace(oscState, workspace);
+            oscState.setMousePressed(pressed);
+        }
+
+        @Override
+        public Workspace copyWorkspace(Workspace workspace) throws Exception
+        {
+            return objectMapper.readValue(objectMapper.writeValueAsString(workspace), Workspace.class)
+                               .initialiseLoadedElements();
+        }
+
+        @Override
+        public String fingerprint(Workspace workspace) throws Exception
+        {
+            return objectMapper.writeValueAsString(workspace);
+        }
+    };
     private final Map<Integer, PFont>               fonts        = new HashMap<>();
     private final CircularFifoQueue<UndoableAction> actions      = new CircularFifoQueue<>(128);
     private final List<UndoableAction>              redoList     = new ArrayList<>();
@@ -356,27 +383,40 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         List<Workspace> workspaces = new ArrayList<>();
         Optional.ofNullable(sourceSettings.workspaces()).ifPresent(workspaces::addAll);
         workspaces.removeIf(Objects::isNull);
-        for (Workspace workspace : workspaces)
-        {
-            workspace.initialiseLoadedElements();
-            if (workspace.getName() == null || workspaceNameTaken(workspace.getName()))
-            {
-                // Names identify workspaces in the list, so keep them unique
-                int number = oscillabstract.getWorkspaces().size() + 1;
-                while (workspaceNameTaken("Workspace " + number))
-                {
-                    number++;
-                }
-                workspace.setName("Workspace " + number);
-            }
-            oscillabstract.registerWorkspace(workspace);
-        }
+        workspaces.forEach(this::registerLoadedWorkspace);
         if (workspaces.isEmpty())
         {
             workspaces.add(createWorkspace(false));
         }
         refreshWorkspaceButtons();
         return new OscillabstractSourceWrapper(this, workspaces);
+    }
+
+    /**
+     * Readies a workspace that was read from the settings and registers it, so it runs and can be edited. Names
+     * identify workspaces in the list, so a missing or taken name is replaced.
+     */
+    private void registerLoadedWorkspace(Workspace workspace)
+    {
+        workspace.initialiseLoadedElements();
+        if (workspace.getName() == null || workspaceNameTaken(workspace.getName()))
+        {
+            workspace.setName(freeWorkspaceName("Workspace "));
+        }
+        oscillabstract.registerWorkspace(workspace);
+    }
+
+    /**
+     * The prefix followed by the lowest number (from the amount of workspaces + 1 up) that no workspace has yet.
+     */
+    private String freeWorkspaceName(String prefix)
+    {
+        int number = oscillabstract.getWorkspaces().size() + 1;
+        while (workspaceNameTaken(prefix + number))
+        {
+            number++;
+        }
+        return prefix + number;
     }
 
     @Override
@@ -415,6 +455,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             settings.getSources().clear();
             settings.getSources().addAll(matrix.getSourceSettings());
             settings.setMatrixEffectTypes(matrix.getEffectTypes());
+            List<Workspace> effectWorkspaces = new ArrayList<>();
+            for (int column = 0; column < matrix.getEffects(); column++)
+            {
+                effectWorkspaces.add(matrix.getEffect(column) instanceof OscillabstractEffect effect
+                    ? effect.getWorkspace() : null);
+            }
+            settings.setMatrixEffectWorkspaces(effectWorkspaces);
             if (!settingsFile.exists() && !settingsFile.createNewFile())
             {
                 log("Could not create settings file!");
@@ -842,10 +889,22 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
      */
     private void loadEffectsFromSettings()
     {
-        List<String> types = settings.getMatrixEffectTypes();
+        List<String>    types      = settings.getMatrixEffectTypes();
+        List<Workspace> workspaces = settings.getMatrixEffectWorkspaces();
         for (int column = 0; column < Math.min(types.size(), matrix.getEffects()); column++)
         {
-            matrix.setEffect(column, createEffect(column, EffectType.fromName(types.get(column))));
+            EffectType type = EffectType.fromName(types.get(column));
+            if (type == EffectType.OSCILLABSTRACT && column < workspaces.size() && workspaces.get(column) != null)
+            {
+                Workspace workspace = workspaces.get(column);
+                registerLoadedWorkspace(workspace);
+                matrix.setEffect(column, new OscillabstractEffect(effectHost, workspace));
+            }
+            else
+            {
+                // An Oscillabstract effect without a saved workspace gets a new one
+                matrix.setEffect(column, createEffect(column, type));
+            }
         }
     }
 
@@ -927,12 +986,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
      */
     public Workspace createWorkspace(boolean select)
     {
-        int number = oscillabstract.getWorkspaces().size() + 1;
-        while (workspaceNameTaken("Workspace " + number))
-        {
-            number++;
-        }
-        Workspace workspace = Oscillabstract.createEmptyWorkspace(oscState, "Workspace " + number);
+        Workspace workspace = Oscillabstract.createEmptyWorkspace(oscState, freeWorkspaceName("Workspace "));
         oscillabstract.registerWorkspace(workspace);
         if (select)
         {
@@ -1068,8 +1122,20 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         workspaceButtonMap.values().forEach(workspaceButtons::addElement);
     }
 
+    /**
+     * A fresh effect for an effect column. An Oscillabstract effect gets a new workspace of its own, with an external
+     * input and output.
+     */
     private Effect createEffect(int column, EffectType type)
     {
+        if (type == EffectType.OSCILLABSTRACT)
+        {
+            Workspace workspace = Oscillabstract.createExternalWorkspace(oscState, freeWorkspaceName("Effect "));
+            oscillabstract.registerWorkspace(workspace);
+            oscillabstract.activateWorkspace(workspace);
+            refreshWorkspaceButtons();
+            return new OscillabstractEffect(effectHost, workspace);
+        }
         return type.create(new EffectConfigurator(this, "Effect " + (column + 1) + " "));
     }
 
@@ -1174,6 +1240,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                            : "It will become empty.");
             }
         }
+        for (int column = 0; column < matrix.getEffects(); column++)
+        {
+            if (matrix.getEffect(column) instanceof OscillabstractEffect effect && effect.getWorkspace() == workspace)
+            {
+                message.append("\n\nEffect ").append(column + 1).append(" uses this workspace. It will become None.");
+            }
+        }
         showModal(new ConfirmationModal("Delete workspace", message.toString(), "Delete",
             () -> deleteWorkspace(workspace)));
     }
@@ -1190,6 +1263,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                 && !wrapper.removeWorkspace(workspace))
             {
                 matrix.setSource(row, new EmptySourceWrapper());
+            }
+        }
+        for (int column = 0; column < matrix.getEffects(); column++)
+        {
+            if (matrix.getEffect(column) instanceof OscillabstractEffect effect && effect.getWorkspace() == workspace)
+            {
+                matrix.setEffect(column, new TrivialEffect());
             }
         }
         oscillabstract.removeWorkspace(workspace);
@@ -1448,6 +1528,17 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void selectEffect(int column)
     {
         effectSelectionDialog.open(column);
+    }
+
+    /**
+     * Opens the workspace of an Oscillabstract effect in the Oscillabstract tab. Other effects have nothing to edit.
+     */
+    public void editEffect(int column)
+    {
+        if (matrix.getEffect(column) instanceof OscillabstractEffect effect)
+        {
+            showWorkspace(effect.getWorkspace());
+        }
     }
 
     /**
