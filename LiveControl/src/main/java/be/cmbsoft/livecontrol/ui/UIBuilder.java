@@ -124,6 +124,11 @@ public class UIBuilder
 
         // The "modify source" buttons, one per matrix row, are made by LiveControl as rows are added
 
+        for (int index = 0; index < Matrix.MAX_EFFECTS; index++)
+        {
+            selectEffectButton(gui, parent, index);
+        }
+
 
         gui.addToggle("Flash mode").setEnabledAction(() -> parent.doAction(new FlashEnabledAction(parent)))
            .setDisabledAction(() -> parent.doAction(new FlashDisabledAction(parent))).setPosition(
@@ -295,6 +300,46 @@ public class UIBuilder
            .setPressAction(() -> parent.modifySource(index))
                   .addVisibility(ignored -> index < parent.getLaserMatrix().getRows())
            .setGroupIndex(DEFAULT.ordinal());
+    }
+
+    /**
+     * The button above an effect column that opens the effect selection dialog. One is made for every possible
+     * effect column; the ones beyond the current amount of columns hide themselves.
+     */
+    private static void selectEffectButton(GUI gui, LiveControl parent, int index)
+    {
+        // Centred above its column, shrinking along with the matrix cells (see Matrix.updateLayout())
+        gui.addMultipleImagesButton("Select effect " + index,
+               parent.getIcon("settings", Matrix.EFFECT_BUTTON_SIZE, Matrix.EFFECT_BUTTON_SIZE))
+           .setPosition(new PositionCalculator()
+           {
+               @Override
+               public PVector updatePosition(GUIContainer container, int width, int height)
+               {
+                   Matrix matrix = parent.getLaserMatrix();
+                   int    size   = effectButtonSize(matrix);
+                   return new PVector(matrix.getColumnX(index) + (matrix.getCellSize() - size) / 2f,
+                       matrix.getEffectButtonY() + Matrix.EFFECT_BUTTON_SIZE - size);
+               }
+           })
+           .setSize(new PositionCalculator()
+           {
+               @Override
+               public PVector updatePosition(GUIContainer container, int width, int height)
+               {
+                   int size = effectButtonSize(parent.getLaserMatrix());
+                   return new PVector(size, size);
+               }
+           })
+           .setInfoText("Select effect " + (index + 1))
+           .setPressAction(() -> parent.selectEffect(index))
+           .addVisibility(ignored -> index < parent.getLaserMatrix().getEffects())
+           .setGroupIndex(DEFAULT.ordinal());
+    }
+
+    private static int effectButtonSize(Matrix matrix)
+    {
+        return Math.min(Matrix.EFFECT_BUTTON_SIZE, matrix.getCellSize());
     }
 
     private static void linkButton(GUI gui, LiveControl parent, String title, int x, String url)

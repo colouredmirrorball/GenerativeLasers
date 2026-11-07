@@ -1,8 +1,8 @@
 package be.cmbsoft.livecontrol.actions;
 
 import be.cmbsoft.livecontrol.LiveControl;
-import cmbsoft.cgui.widgets.actions.IAction;
-import cmbsoft.cgui.widgets.actions.UndoableAction;
+import cmbsoft.cgui.actions.IAction;
+import cmbsoft.cgui.actions.UndoableAction;
 
 public class FlashEnabledAction extends UndoableAction implements IAction
 {

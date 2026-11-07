@@ -1,7 +1,7 @@
 package be.cmbsoft.livecontrol.actions;
 
+import cmbsoft.cgui.actions.SliderValueUpdatedAction;
 import cmbsoft.cgui.widgets.GuiSlider;
-import cmbsoft.cgui.widgets.actions.SliderValueUpdatedAction;
 
 public abstract class ResettableSliderValueUpdateAction implements SliderValueUpdatedAction
 {

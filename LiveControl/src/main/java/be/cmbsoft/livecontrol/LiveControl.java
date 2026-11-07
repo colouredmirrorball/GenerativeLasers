@@ -36,10 +36,13 @@ import be.cmbsoft.laseroutput.etherdream.Etherdream;
 import be.cmbsoft.laseroutput.etherdream.EtherdreamSource;
 import be.cmbsoft.laseroutput.etherdream.EtherdreamStatus;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
+import be.cmbsoft.livecontrol.actions.ReplaceEffectAction;
 import be.cmbsoft.livecontrol.actions.ReplaceSourceAction;
 import be.cmbsoft.livecontrol.chase.Chaser;
+import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.EffectConfigurator;
 import be.cmbsoft.livecontrol.fx.EffectConfiguratorContainer;
+import be.cmbsoft.livecontrol.fx.EffectType;
 import be.cmbsoft.livecontrol.fx.Parameter;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
 import be.cmbsoft.livecontrol.settings.ChannelAndNote;
@@ -52,17 +55,18 @@ import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
 import be.cmbsoft.livecontrol.ui.ConfirmationModal;
+import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
 import be.cmbsoft.livecontrol.ui.UIConfig;
+import cmbsoft.cgui.actions.IAction;
+import cmbsoft.cgui.actions.UndoableAction;
 import cmbsoft.cgui.widgets.GUI;
 import cmbsoft.cgui.widgets.GUIContainer;
 import cmbsoft.cgui.widgets.GuiButton;
 import cmbsoft.cgui.widgets.GuiElement;
 import cmbsoft.cgui.widgets.GuiLinearLayout;
 import cmbsoft.cgui.widgets.GuiTabBar;
-import cmbsoft.cgui.widgets.actions.IAction;
-import cmbsoft.cgui.widgets.actions.UndoableAction;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import processing.core.PApplet;
@@ -103,7 +107,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final Map<String, LaserOutputWrapper> outputs        = new HashMap<>();
     private final Matrix                          matrix;
     private final Chaser                          chaser;
-    private final EffectConfigurator              effectConfigurator;
     private final Map<String, Parameter>          parameterMap   = new HashMap<>();
     private final MidiDeviceContainer             midiContainer;
     private final ProgramState                    oscState;
@@ -139,6 +142,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // Work handed over from other threads (e.g. file chooser callbacks), run at the start of the next frame
     private final Queue<Runnable> drawThreadTasks = new ConcurrentLinkedQueue<>();
     private SourceSelectionDialog sourceSelectionDialog;
+    private EffectSelectionDialog effectSelectionDialog;
     // A modal opened by an Oscillabstract element, drawn on top of everything until it's closed
     private Modal oscModal;
     private boolean suppressNextClick;
@@ -193,7 +197,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         matrix = new Matrix(settings.getMatrixRows(), settings.getMatrixEffects(), settings.getMatrixOutputs(),
             getOutputProvider(), optimisationSettings);
         storeMatrixSize();
-        effectConfigurator = new EffectConfigurator(this);
+
         midiContainer = new MidiDeviceContainer();
         matrix.addListener((i, j, matrix) ->
         {
@@ -404,19 +408,24 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         updateProgramState();
     }
 
-    @Override
-    public void keyPressed()
+    private void saveSettings()
     {
-        if (key == ESC)
+        try
         {
-            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
-            if (sourceSelectionDialog != null) {
-                sourceSelectionDialog.close();
+            settings.getSources().clear();
+            settings.getSources().addAll(matrix.getSourceSettings());
+            settings.setMatrixEffectTypes(matrix.getEffectTypes());
+            if (!settingsFile.exists() && !settingsFile.createNewFile())
+            {
+                log("Could not create settings file!");
             }
-            closeOscillabstractModal();
-            outputs.values().forEach(LaserOutputWrapper::halt);
-            //TODO: maybe also consider disabling all active effects and sources
-            key = 0;
+            objectMapper.writeValue(settingsFile, settings);
+            log("Persisted the settings");
+        }
+        catch (Exception e)
+        {
+            error(e);
+            log("Could not write settings file...");
         }
     }
 
@@ -514,17 +523,57 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     }
 
-    public void activateTab(UIBuilder.Tab tab)
+    @Override
+    public void setup()
     {
-        if (sourceSelectionDialog != null) {
-            sourceSelectionDialog.close();
-        }
-        closeOscillabstractModal();
-        this.activeTab = tab;
-        if (tab == UIBuilder.Tab.OSCILLABSTRACT)
+        surface.setResizable(true);
+
+        drop = new SDrop(this);
+        initialiseState(oscState, this, "Arial", drop);
+        oscState.setModalHandler(this::showModal);
+        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
+        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
+        loadOscillabstractFiles();
+        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
+        // user
+        oscillabstract = new Oscillabstract();
+
+        for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
         {
-            initOscillabstract();
+            LaserOutputWrapper laser = createOutput(output);
+            setBounds(output.getBounds(), laser.getWrappedOutput());
+            outputs.put(output.getAlias(), laser);
         }
+        for (Settings.OutputSettings output : settings.getLsxOutputs())
+        {
+            outputs.put(UUID.randomUUID().toString(), createOutput(output));
+        }
+
+        audioProcessor = new AudioProcessor(this);
+        loadSourcesFromSettings();
+        loadEffectsFromSettings();
+
+        gui = new GUI(this);
+        // UI
+
+        uiConfig = new UIConfig(this);
+        network = shapeToPGraphic(44, 44, uiConfig.getIdleColor(), uiConfig.getForegroundColor(),
+            loadIconShape("network").orElse(new PShape()));
+        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("next").orElse(new PShape()));
+        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("previous").orElse(new PShape()));
+        tabBar = buildUI(gui, this);
+        ensureModifySourceButtons();
+        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
+        sourceSelectionDialog = new SourceSelectionDialog(this);
+        effectSelectionDialog = new EffectSelectionDialog(this);
+        prevWidth = width;
+        prevHeight = height;
+        activateTab(UIBuilder.Tab.DEFAULT);
+        matrix.enable(0, 4);
+        sizeOscillabstractPanel();
+        hint(ENABLE_DEPTH_TEST);
     }
 
     @Override
@@ -535,8 +584,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         while ((task = drawThreadTasks.poll()) != null) {
             task.run();
         }
-        // While the source selection dialog is open, hide the click from everything underneath it
-        boolean dialogClick = sourceSelectionDialog.isOpen() && mouseClicked;
+        // While a selection dialog is open, hide the click from everything underneath it
+        boolean dialogClick = (sourceSelectionDialog.isOpen() || effectSelectionDialog.isOpen()) && mouseClicked;
         if (dialogClick || oscModal != null) {
             mouseClicked = false;
         }
@@ -569,6 +618,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // it from immediately counting as a click outside the panel.
         mouseClicked = dialogClick;
         sourceSelectionDialog.draw(g);
+        effectSelectionDialog.draw(g);
         drawOscillabstractModal();
         mouseClicked = false;
         mouseReleased = false;
@@ -628,6 +678,20 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         updateProgramState();
     }
 
+    @Override
+    public void keyPressed()
+    {
+        if (key == ESC)
+        {
+            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
+            closeSelectionDialogs();
+            closeOscillabstractModal();
+            outputs.values().forEach(LaserOutputWrapper::halt);
+            //TODO: maybe also consider disabling all active effects and sources
+            key = 0;
+        }
+    }
+
     private void closeOscillabstractModal() {
         if (oscModal != null) {
             oscModal.close();
@@ -668,23 +732,15 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         super.exit();
     }
 
-    private void saveSettings()
+    private void closeSelectionDialogs()
     {
-        try
+        if (sourceSelectionDialog != null)
         {
-            settings.getSources().clear();
-            settings.getSources().addAll(matrix.getSourceSettings());
-            if (!settingsFile.exists() && !settingsFile.createNewFile())
-            {
-                log("Could not create settings file!");
-            }
-            objectMapper.writeValue(settingsFile, settings);
-            log("Persisted the settings");
+            sourceSelectionDialog.close();
         }
-        catch (Exception e)
+        if (effectSelectionDialog != null)
         {
-            error(e);
-            log("Could not write settings file...");
+            effectSelectionDialog.close();
         }
     }
 
@@ -778,6 +834,29 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         for (int row = 0; row < matrix.getRows(); row++)
         {
             matrix.setSource(row, getSourceWrapperFromSettings(row));
+        }
+    }
+
+    /**
+     * Puts the effects from the settings in the matrix effect columns.
+     */
+    private void loadEffectsFromSettings()
+    {
+        List<String> types = settings.getMatrixEffectTypes();
+        for (int column = 0; column < Math.min(types.size(), matrix.getEffects()); column++)
+        {
+            matrix.setEffect(column, createEffect(column, EffectType.fromName(types.get(column))));
+        }
+    }
+
+    public void activateTab(UIBuilder.Tab tab)
+    {
+        closeSelectionDialogs();
+        closeOscillabstractModal();
+        this.activeTab = tab;
+        if (tab == UIBuilder.Tab.OSCILLABSTRACT)
+        {
+            initOscillabstract();
         }
     }
 
@@ -989,55 +1068,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         workspaceButtonMap.values().forEach(workspaceButtons::addElement);
     }
 
-    @Override
-    public void setup()
+    private Effect createEffect(int column, EffectType type)
     {
-        surface.setResizable(true);
-
-        drop = new SDrop(this);
-        initialiseState(oscState, this, "Arial", drop);
-        oscState.setModalHandler(this::showModal);
-        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
-        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
-        loadOscillabstractFiles();
-        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
-        // user
-        oscillabstract = new Oscillabstract();
-
-        for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
-        {
-            LaserOutputWrapper laser = createOutput(output);
-            setBounds(output.getBounds(), laser.getWrappedOutput());
-            outputs.put(output.getAlias(), laser);
-        }
-        for (Settings.OutputSettings output : settings.getLsxOutputs())
-        {
-            outputs.put(UUID.randomUUID().toString(), createOutput(output));
-        }
-
-        audioProcessor = new AudioProcessor(this);
-        loadSourcesFromSettings();
-
-        gui = new GUI(this);
-        // UI
-
-        uiConfig = new UIConfig(this);
-        network = shapeToPGraphic(44, 44, uiConfig.getIdleColor(), uiConfig.getForegroundColor(),
-            loadIconShape("network").orElse(new PShape()));
-        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("next").orElse(new PShape()));
-        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("previous").orElse(new PShape()));
-        tabBar = buildUI(gui, this);
-        ensureModifySourceButtons();
-        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
-        sourceSelectionDialog = new SourceSelectionDialog(this);
-        prevWidth = width;
-        prevHeight = height;
-        activateTab(UIBuilder.Tab.DEFAULT);
-        matrix.enable(0, 4);
-        sizeOscillabstractPanel();
-        hint(ENABLE_DEPTH_TEST);
+        return type.create(new EffectConfigurator(this, "Effect " + (column + 1) + " "));
     }
 
     /**
@@ -1410,6 +1443,19 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void modifySource(int index)
     {
         sourceSelectionDialog.open(index);
+    }
+
+    public void selectEffect(int column)
+    {
+        effectSelectionDialog.open(column);
+    }
+
+    /**
+     * Replaces the effect of a matrix effect column with a fresh effect of the given type (undoable).
+     */
+    public void replaceEffect(int column, EffectType type)
+    {
+        doAction(new ReplaceEffectAction(matrix, column, createEffect(column, type)));
     }
 
     public Matrix getLaserMatrix() {

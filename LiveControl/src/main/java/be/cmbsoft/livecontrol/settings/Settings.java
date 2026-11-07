@@ -142,6 +142,18 @@ public class Settings
     private int matrixRows    = 8;
     private int matrixEffects = 4;
     private int matrixOutputs = 4;
+    // The effect in every effect column, by EffectType name
+    private List<String> matrixEffectTypes = new ArrayList<>();
+
+    public List<String> getMatrixEffectTypes()
+    {
+        return matrixEffectTypes;
+    }
+
+    public void setMatrixEffectTypes(List<String> matrixEffectTypes)
+    {
+        this.matrixEffectTypes = matrixEffectTypes == null ? new ArrayList<>() : matrixEffectTypes;
+    }
 
     public int getMatrixRows()
     {

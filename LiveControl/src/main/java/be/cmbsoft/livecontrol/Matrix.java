@@ -1,6 +1,7 @@
 package be.cmbsoft.livecontrol;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -12,11 +13,14 @@ import be.cmbsoft.ilda.OptimisationSettings;
 import be.cmbsoft.ilda.Optimiser;
 import be.cmbsoft.livecontrol.chase.ChaseReceiver;
 import be.cmbsoft.livecontrol.fx.Effect;
+import be.cmbsoft.livecontrol.fx.EffectType;
+import be.cmbsoft.livecontrol.fx.ProgramState;
 import be.cmbsoft.livecontrol.fx.TrivialEffect;
 import be.cmbsoft.livecontrol.midi.MidiReceiver;
 import be.cmbsoft.livecontrol.settings.SourceSettings;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.Source;
+import processing.core.PConstants;
 import processing.core.PGraphics;
 
 import static be.cmbsoft.livecontrol.LiveControl.log;
@@ -47,7 +51,10 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     private static final float PADDING_RATIO  = 15f / 80f;
     private static final int   SOURCE_X       = 250; // left edge of the source previews
     private static final int   GRID_GAP_X     = 70;  // source preview to first column, room for the next arrow
-    private static final int   TOP            = 80;  // top of the effect/output header row, below the tabs
+    public static final  int EFFECT_BUTTON_SIZE = 40; // the "select effect" button above every effect column
+    private static final int TOP                = 80;  // top of the effect buttons, below the tabs
+    private static final int EFFECT_BUTTON_GAP  = 8;
+    private static final int HEADER_Y           = TOP + EFFECT_BUTTON_SIZE + EFFECT_BUTTON_GAP; // effect/output headers
     private static final int   HEADER_GAP     = 40;  // header row to first matrix row, room for the point count
     private static final int   BOTTOM_MARGIN  = 20;
     private static final int   RIGHT_RESERVED = 320; // the chase and flash buttons on the right
@@ -60,7 +67,6 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     }
 
     private final Function<Integer, LaserOutputWrapper> outputProvider;
-    private final List<Effect>                          modifiers     = new ArrayList<>();
     private final Optimiser                             optimiser;
     private final List<MatrixListener>                  listeners     = new ArrayList<>();
     private       boolean                               flashMode     = true;
@@ -73,6 +79,7 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     // thread, so methods that index into these take a local copy of the reference first.
     private volatile int                   effects;
     private volatile int                   outputs;
+    private volatile Effect[] effectSlots;
     private volatile SourceWrapper[]       sources;
     private volatile boolean[][]           matrix;
     private volatile PGraphics[]           sourceVisualisation;
@@ -99,6 +106,8 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
             sources[i] = new EmptySourceWrapper();
         }
         matrix = new boolean[rows][this.effects + this.outputs];
+        effectSlots = new Effect[this.effects];
+        Arrays.fill(effectSlots, new TrivialEffect());
         sourceVisualisation = new PGraphics[rows];
         processedFrames = emptyFrames(rows);
     }
@@ -202,6 +211,11 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
 
         SourceWrapper[] newSources       = new SourceWrapper[newRows];
         PGraphics[]     newVisualisation = new PGraphics[newRows];
+        Effect[] newEffectSlots = Arrays.copyOf(effectSlots, newEffects);
+        for (int column = oldEffects; column < newEffects; column++)
+        {
+            newEffectSlots[column] = new TrivialEffect();
+        }
         boolean[][]     newMatrix        = new boolean[newRows][newEffects + newOutputs];
         for (int row = 0; row < newRows; row++)
         {
@@ -225,6 +239,7 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         forEachEnabled(oldMatrix, (row, column) -> publish(row, column, false));
         effects = newEffects;
         outputs = newOutputs;
+        effectSlots = newEffectSlots;
         sources = newSources;
         sourceVisualisation = newVisualisation;
         processedFrames = emptyFrames(newRows);
@@ -277,10 +292,16 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         List<List<IldaPoint>> theProcessedFrames = processedFrames;
         int                   theEffects         = effects;
         int                   theOutputs         = outputs;
+        Effect[] theEffectSlots = effectSlots;
 
         for (SourceWrapper source : theSources)
         {
             Optional.ofNullable(source).map(s -> s.source).ifPresent(Source::update);
+        }
+        ProgramState state = System::currentTimeMillis;
+        for (Effect effect : theEffectSlots)
+        {
+            effect.update(state);
         }
         // Go over every source
         for (int sourceIndex = 0; sourceIndex < theSources.length; sourceIndex++)
@@ -290,11 +311,11 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
                                              .map(SourceWrapper::getFrame)
                                              .map(IldaFrame::getCopyOnWritePoints)
                                              .orElse(new ArrayList<>());
-            for (int modifierIndex = 0; modifierIndex < theEffects; modifierIndex++)
+            for (int effectIndex = 0; effectIndex < Math.min(theEffects, theEffectSlots.length); effectIndex++)
             {
-                if (theMatrix[sourceIndex][modifierIndex])
+                if (theMatrix[sourceIndex][effectIndex])
                 {
-                    points = getModifier(modifierIndex).apply(points);
+                    points = theEffectSlots[effectIndex].apply(points);
                 }
             }
             theProcessedFrames.set(sourceIndex, points);
@@ -337,23 +358,11 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     }
 
     /**
-     * Picks the cell size so the whole matrix, with its source column and header row, fits in the window next to the
-     * buttons on the right. Never larger than MAX_CELL_SIZE, never smaller than MIN_CELL_SIZE (with a lot of rows or
-     * columns in a small window, it can then still run off the edge).
+     * Left edge of a matrix column (effect columns first, then outputs) in the current layout.
      */
-    public void updateLayout(int windowWidth, int windowHeight)
+    public int getColumnX(int column)
     {
-        int rows    = getRows();
-        int columns = effects + outputs;
-        // Width:  SOURCE_X + cell + GRID_GAP_X + columns * cell + (columns - 1) * padding <= width - RIGHT_RESERVED
-        // Height: TOP + cell + HEADER_GAP + rows * cell + (rows - 1) * padding <= height - BOTTOM_MARGIN
-        // with padding = cell * PADDING_RATIO
-        float byWidth = (windowWidth - RIGHT_RESERVED - SOURCE_X - GRID_GAP_X)
-            / (1 + columns + (columns - 1) * PADDING_RATIO);
-        float byHeight = (windowHeight - TOP - HEADER_GAP - BOTTOM_MARGIN)
-            / (1 + rows + (rows - 1) * PADDING_RATIO);
-        cellSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, (int) Math.min(byWidth, byHeight)));
-        padding = Math.max(2, Math.round(cellSize * PADDING_RATIO));
+        return getGridX() + column * (cellSize + padding);
     }
 
     public int getCellSize()
@@ -374,9 +383,17 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         return SOURCE_X + cellSize + GRID_GAP_X;
     }
 
+    /**
+     * Top of the "select effect" buttons above the effect columns.
+     */
+    public int getEffectButtonY()
+    {
+        return TOP;
+    }
+
     private int getGridY()
     {
-        return TOP + cellSize + HEADER_GAP;
+        return HEADER_Y + cellSize + HEADER_GAP;
     }
 
     public void display(LiveControl parent)
@@ -385,13 +402,13 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         int size = cellSize;
         drawSources(parent);
         int x = getGridX();
-        int y = TOP;
+        int      y              = HEADER_Y;
+        Effect[] theEffectSlots = effectSlots;
         for (int i = 0; i < effects; i++)
         {
-            if (i < modifiers.size())
+            if (i < theEffectSlots.length)
             {
-                Effect modifier = modifiers.get(i);
-                drawModifier(parent, modifier, x, y, size, size);
+                drawEffect(parent, theEffectSlots[i], x, y, size, size);
             }
             x += size + padding;
         }
@@ -428,6 +445,26 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         }
     }
 
+    /**
+     * Picks the cell size so the whole matrix, with its source column and header row, fits in the window next to the
+     * buttons on the right. Never larger than MAX_CELL_SIZE, never smaller than MIN_CELL_SIZE (with a lot of rows or
+     * columns in a small window, it can then still run off the edge).
+     */
+    public void updateLayout(int windowWidth, int windowHeight)
+    {
+        int rows    = getRows();
+        int columns = effects + outputs;
+        // Width:  SOURCE_X + cell + GRID_GAP_X + columns * cell + (columns - 1) * padding <= width - RIGHT_RESERVED
+        // Height: HEADER_Y + cell + HEADER_GAP + rows * cell + (rows - 1) * padding <= height - BOTTOM_MARGIN
+        // with padding = cell * PADDING_RATIO
+        float byWidth = (windowWidth - RIGHT_RESERVED - SOURCE_X - GRID_GAP_X)
+            / (1 + columns + (columns - 1) * PADDING_RATIO);
+        float byHeight = (windowHeight - HEADER_Y - HEADER_GAP - BOTTOM_MARGIN)
+            / (1 + rows + (rows - 1) * PADDING_RATIO);
+        cellSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, (int) Math.min(byWidth, byHeight)));
+        padding = Math.max(2, Math.round(cellSize * PADDING_RATIO));
+    }
+
     public void addListener(MatrixListener listener)
     {
         listeners.add(listener);
@@ -443,13 +480,42 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         return settings;
     }
 
-    private Effect getModifier(int modifierIndex)
+    private void drawEffect(LiveControl parent, Effect effect, int x, int y, int w, int h)
     {
-        if (modifiers.size() <= modifierIndex)
+        parent.stroke(parent.getUiConfig().getForegroundColor());
+        parent.fill(0);
+        parent.rect(x, y, w, h);
+        effect.display(parent, x, y, w, h);
+        parent.noStroke();
+        parent.fill(parent.getGuiStrokeColor());
+        parent.textAlign(PConstants.LEFT, PConstants.TOP);
+        parent.textSize(12);
+        parent.text(EffectType.of(effect).orElse(EffectType.NONE).getLabel(), x, y + h + 10);
+    }
+
+    /**
+     * The effect in an effect column, or a pass-through effect for a column that doesn't exist (anymore).
+     */
+    public Effect getEffect(int column)
+    {
+        Effect[] theEffectSlots = effectSlots;
+        if (column < 0 || column >= theEffectSlots.length)
         {
             return new TrivialEffect();
         }
-        return modifiers.get(modifierIndex);
+        return theEffectSlots[column];
+    }
+
+    /**
+     * Puts an effect in an effect column. Ignored when the column doesn't exist (anymore).
+     */
+    public void setEffect(int column, Effect effect)
+    {
+        Effect[] theEffectSlots = effectSlots;
+        if (column >= 0 && column < theEffectSlots.length)
+        {
+            theEffectSlots[column] = Optional.ofNullable(effect).orElse(new TrivialEffect());
+        }
     }
 
     private void drawSources(LiveControl parent)
@@ -512,9 +578,17 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         listeners.forEach(listener -> listener.onUpdate(i, j, matrix));
     }
 
-    private void drawModifier(LiveControl parent, Effect modifier, int x, int y, int w, int h)
+    /**
+     * The type of the effect in every effect column, by name, for the settings.
+     */
+    public List<String> getEffectTypes()
     {
-        modifier.display(parent, x, y, w, h);
+        List<String> types = new ArrayList<>();
+        for (Effect effect : effectSlots)
+        {
+            types.add(EffectType.of(effect).orElse(EffectType.NONE).name());
+        }
+        return types;
     }
 
     private void toggleAndPublish(int i, int j)

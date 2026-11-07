@@ -8,6 +8,9 @@ import be.cmbsoft.livecontrol.LiveControl;
 
 public class StrobeEffect extends Effect
 {
+    // Flashes per second until something (e.g. a MIDI controller) changes it
+    public static final float DEFAULT_FREQUENCY = 10f;
+
     private final Parameter frequency;
     boolean on = true;
     private long lastTime;
@@ -15,6 +18,7 @@ public class StrobeEffect extends Effect
     public StrobeEffect(EffectConfigurator configurator)
     {
         frequency = configurator.newParameter("frequency");
+        frequency.setValue(DEFAULT_FREQUENCY);
     }
 
     @Override
@@ -27,14 +31,18 @@ public class StrobeEffect extends Effect
     public void update(ProgramState state)
     {
         float frequencyValue = this.frequency.getValue();
-        if (frequencyValue == 0f)
+        if (frequencyValue <= 0f)
         {
             on = true;
-        } else {
-            long millis   = state.millis();
-            long interval = (long) (1000 / frequencyValue);
-            if (lastTime - millis > interval) {
-                on       = !on;
+        }
+        else
+        {
+            long millis = state.millis();
+            // One flash is an on and an off half
+            long halfPeriod = (long) (500 / frequencyValue);
+            if (millis - lastTime >= halfPeriod)
+            {
+                on = !on;
                 lastTime = millis;
             }
         }
