@@ -128,28 +128,65 @@ public class OutputManager
 
     private LaserOutputWrapper createOutput(Settings.OutputSettings output)
     {
+        LaserOutput laser;
         if (output instanceof Settings.LsxOutputSettings lsxOutput)
         {
-            LsxOscOutput lsxOscOutput = new LsxOscOutput(lsxOutput.getTimeline(), lsxOutput.getFrameNumber(),
-                lsxOutput.getHost(), lsxOutput.getPort());
-            lsxOscOutput.setIntensity(lsxOutput.getIntensity());
-            return new LaserOutputWrapper(lsxOscOutput);
+            laser = new LsxOscOutput(lsxOutput.getTimeline(), lsxOutput.getFrameNumber(), lsxOutput.getHost(),
+                lsxOutput.getPort());
+            laser.setIntensity(lsxOutput.getIntensity());
         }
-        if (output instanceof Settings.EtherdreamOutputSettings etherdreamSettings)
+        else if (output instanceof Settings.EtherdreamOutputSettings etherdreamSettings)
         {
-            EtherdreamOutput etherdreamOutput = new EtherdreamOutput().setAlias(etherdreamSettings.getAlias());
-            if (etherdreamSettings.isInvertX())
-            {
-                etherdreamOutput.option(OutputOption.INVERT_X);
-            }
-            if (etherdreamSettings.isInvertY())
-            {
-                etherdreamOutput.option(OutputOption.INVERT_Y);
-            }
-            etherdreamOutput.setIntensity(etherdreamSettings.getIntensity());
-            return new LaserOutputWrapper(etherdreamOutput);
+            laser = new EtherdreamOutput().setAlias(etherdreamSettings.getAlias());
+            laser.setIntensity(etherdreamSettings.getIntensity());
         }
-        throw new IllegalStateException("Unknown output type");
+        else
+        {
+            throw new IllegalStateException("Unknown output type");
+        }
+        laser.setOption(OutputOption.INVERT_X, output.isInvertX());
+        laser.setOption(OutputOption.INVERT_Y, output.isInvertY());
+        return new LaserOutputWrapper(laser);
+    }
+
+    /**
+     * Whether an option (e.g. inverting X) is on for a configured output.
+     */
+    public boolean hasOption(String id, OutputOption option)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output != null && output.getWrappedOutput().hasOption(option);
+    }
+
+    /**
+     * Switches an option of a configured output on or off right away, and stores it in the settings.
+     */
+    public void setOption(String id, OutputOption option, boolean enabled)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output == null)
+        {
+            return;
+        }
+        output.getWrappedOutput().setOption(option, enabled);
+        Settings.OutputSettings stored = outputSettings.get(id);
+        if (stored != null)
+        {
+            switch (option)
+            {
+                case INVERT_X -> stored.setInvertX(enabled);
+                case INVERT_Y -> stored.setInvertY(enabled);
+            }
+        }
+    }
+
+    /**
+     * Whether the output applies intensity, options and geometric correction. LSX outputs send the points as they are.
+     */
+    public boolean appliesCorrections(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output != null && !(output.getWrappedOutput() instanceof LsxOscOutput);
     }
 
     private void setBounds(Bounds bounds, LaserOutput laser)

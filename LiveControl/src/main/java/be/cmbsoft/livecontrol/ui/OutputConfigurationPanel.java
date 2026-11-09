@@ -2,18 +2,21 @@ package be.cmbsoft.livecontrol.ui;
 
 import be.cmbsoft.laseroutput.Bounds;
 import be.cmbsoft.laseroutput.LaserOutput;
+import be.cmbsoft.laseroutput.OutputOption;
 import be.cmbsoft.livecontrol.LaserOutputWrapper;
 import be.cmbsoft.livecontrol.LiveControl;
 import be.cmbsoft.livecontrol.OutputManager;
 import cmbsoft.cgui.actions.SliderValueUpdatedAction;
 import cmbsoft.cgui.widgets.GUI;
 import cmbsoft.cgui.widgets.GuiSlider;
+import cmbsoft.cgui.widgets.GuiToggle;
 import processing.core.PConstants;
 import processing.core.PVector;
 
 /**
  * The settings of the output that was selected with its "Configure" toggle in the {@link OutputAssignmentUI}, right of
- * the output slots: its intensity and its geometric correction. Call {@link #draw()} every frame the tab is shown.
+ * the output slots: its intensity, whether it's inverted and its geometric correction. Call {@link #draw()} every
+ * frame the tab is shown.
  */
 public class OutputConfigurationPanel
 {
@@ -23,7 +26,10 @@ public class OutputConfigurationPanel
     private static final int INTENSITY_Y   = OutputAssignmentUI.TOP;
     private static final int SLIDER_HEIGHT = 32;
     private static final int SLIDER_WIDTH  = 360;
-    private static final int GEOMETRY_Y    = INTENSITY_Y + SLIDER_HEIGHT + 30;
+    private static final int INVERT_Y      = INTENSITY_Y + SLIDER_HEIGHT + 20;
+    private static final int TOGGLE_WIDTH  = 140;
+    private static final int TOGGLE_HEIGHT = 40;
+    private static final int GEOMETRY_Y    = INVERT_Y + TOGGLE_HEIGHT + 30;
     private static final int EDITOR_Y      = GEOMETRY_Y + 34;
     private static final int MIN_EDITOR    = 200;
 
@@ -31,6 +37,8 @@ public class OutputConfigurationPanel
     private final OutputManager      outputManager;
     private final OutputAssignmentUI assignmentUI;
     private final GuiSlider          intensitySlider;
+    private final GuiToggle invertXToggle;
+    private final GuiToggle invertYToggle;
 
     public OutputConfigurationPanel(GUI gui, LiveControl parent, OutputManager outputManager,
         OutputAssignmentUI assignmentUI, int groupIndex)
@@ -63,6 +71,27 @@ public class OutputConfigurationPanel
                              .addVisibility(ignored -> selectedOutput() != null)
                              .setGroupIndex(groupIndex);
         intensitySlider.setTitle(null);
+
+        invertXToggle = optionToggle(gui, "Invert X", OutputOption.INVERT_X, 0, groupIndex);
+        invertYToggle = optionToggle(gui, "Invert Y", OutputOption.INVERT_Y, 1, groupIndex);
+    }
+
+    /**
+     * A toggle that switches an option of the selected output on and off.
+     */
+    private GuiToggle optionToggle(GUI gui, String title, OutputOption option, int index, int groupIndex)
+    {
+        GuiToggle toggle = gui.addToggle(title);
+        toggle.setEnabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, true))
+              .setDisabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, false))
+              .setPosition(X + LABEL_WIDTH + index * (TOGGLE_WIDTH + 20), INVERT_Y)
+              .setSize(TOGGLE_WIDTH, TOGGLE_HEIGHT)
+              .setFontSize(18)
+              .setInfoText(title)
+              .addVisibility(ignored -> selectedOutput() != null)
+              .setGroupIndex(groupIndex);
+        // The setters above return GuiButton, so the toggle itself is returned separately
+        return toggle;
     }
 
     private LaserOutputWrapper selectedOutput()
@@ -102,8 +131,20 @@ public class OutputConfigurationPanel
         parent.text(Math.round(outputManager.getIntensity(id) * 100) + " %",
             X + LABEL_WIDTH + SLIDER_WIDTH + 20, INTENSITY_Y + SLIDER_HEIGHT / 2f);
 
+        // The toggles show the selected output's options; clicking them changes those
+        invertXToggle.setState(outputManager.hasOption(id, OutputOption.INVERT_X));
+        invertYToggle.setState(outputManager.hasOption(id, OutputOption.INVERT_Y));
+        parent.text("Invert", X, INVERT_Y + TOGGLE_HEIGHT / 2f);
+
         parent.textAlign(PConstants.LEFT, PConstants.TOP);
         parent.text("Geometric correction", X, GEOMETRY_Y);
+        if (!outputManager.appliesCorrections(id))
+        {
+            parent.fill(255, 180, 0);
+            parent.text("LSX outputs don't apply intensity, inversion or geometric correction yet.", X + 220,
+                GEOMETRY_Y);
+            parent.fill(config.getFontColor());
+        }
         int size = Math.max(MIN_EDITOR, Math.min(parent.width - X - 20, parent.height - EDITOR_Y - 50));
         drawBoundsEditor(wrapper.getWrappedOutput(), X, EDITOR_Y, size, size);
     }

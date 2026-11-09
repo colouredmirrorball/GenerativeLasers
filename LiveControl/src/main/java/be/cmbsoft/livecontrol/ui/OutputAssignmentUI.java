@@ -33,11 +33,11 @@ public class OutputAssignmentUI
     public static final  int LIST_X       = 10;
     public static final  int LIST_WIDTH   = 400;
     public static final  int SLOTS_X      = LIST_X + LIST_WIDTH + 30;
-    /**
-     * Right of the slots, where the bounds editors go.
-     */
-    public static final  int RIGHT_EDGE   = SLOTS_X + SLOTS_WIDTH;
     public static final  int SLOTS_WIDTH  = 440;
+    /**
+     * Right of the slots, where the output configuration panel goes.
+     */
+    public static final int RIGHT_EDGE = SLOTS_X + SLOTS_WIDTH;
     public static final  int HEADER_Y     = 180;
     public static final  int TOP          = 220;
     private static final int SLOT_HEIGHT  = 64;

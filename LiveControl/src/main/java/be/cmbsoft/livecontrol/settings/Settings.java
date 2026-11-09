@@ -19,8 +19,6 @@ public class Settings
     {
         private String alias;
         private Bounds bounds;
-        private boolean invertX;
-        private boolean invertY;
         private float   intensity;
 
         public String getAlias()
@@ -43,6 +41,27 @@ public class Settings
             this.bounds = bounds;
         }
 
+        public float getIntensity()
+        {
+            return intensity;
+        }
+
+        public void setIntensity(float intensity)
+        {
+            this.intensity = intensity;
+        }
+
+    }
+
+    @JsonSubTypes({@JsonSubTypes.Type(value = EtherdreamOutputSettings.class, name = "Etherdream"),
+        @JsonSubTypes.Type(value = LsxOutputSettings.class, name = "LSX")})
+    public static class OutputSettings
+    {
+        String host;
+        int    port;
+        private boolean invertX;
+        private boolean invertY;
+
         public boolean isInvertX()
         {
             return invertX;
@@ -62,25 +81,6 @@ public class Settings
         {
             this.invertY = invertY;
         }
-
-        public float getIntensity()
-        {
-            return intensity;
-        }
-
-        public void setIntensity(float intensity)
-        {
-            this.intensity = intensity;
-        }
-
-    }
-
-    @JsonSubTypes({@JsonSubTypes.Type(value = EtherdreamOutputSettings.class, name = "Etherdream"),
-        @JsonSubTypes.Type(value = LsxOutputSettings.class, name = "LSX")})
-    public static class OutputSettings
-    {
-        String host;
-        int    port;
 
         public String getHost()
         {
