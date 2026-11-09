@@ -12,14 +12,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.function.Function;
 
 import org.apache.commons.collections4.queue.CircularFifoQueue;
 import org.jetbrains.annotations.NotNull;
 
-import be.cmbsoft.ilda.IldaPoint;
 import be.cmbsoft.ilda.OptimisationSettings;
 import be.cmbsoft.ildaviewer.FileWrapper;
 import be.cmbsoft.ildaviewer.IldaFrameWrapper;
@@ -27,14 +24,6 @@ import be.cmbsoft.ildaviewer.ProgramState;
 import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
-import be.cmbsoft.laseroutput.Bounds;
-import be.cmbsoft.laseroutput.EtherdreamOutput;
-import be.cmbsoft.laseroutput.LaserOutput;
-import be.cmbsoft.laseroutput.LsxOscOutput;
-import be.cmbsoft.laseroutput.OutputOption;
-import be.cmbsoft.laseroutput.etherdream.Etherdream;
-import be.cmbsoft.laseroutput.etherdream.EtherdreamSource;
-import be.cmbsoft.laseroutput.etherdream.EtherdreamStatus;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
 import be.cmbsoft.livecontrol.actions.ReplaceEffectAction;
 import be.cmbsoft.livecontrol.actions.ReplaceSourceAction;
@@ -58,6 +47,8 @@ import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
 import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
+import be.cmbsoft.livecontrol.ui.OutputAssignmentUI;
+import be.cmbsoft.livecontrol.ui.OutputConfigurationPanel;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
 import be.cmbsoft.livecontrol.ui.UIConfig;
@@ -76,7 +67,6 @@ import processing.core.PFont;
 import processing.core.PGraphics;
 import processing.core.PImage;
 import processing.core.PShape;
-import processing.core.PVector;
 import sojamo.drop.DropEvent;
 import sojamo.drop.SDrop;
 
@@ -91,10 +81,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private static final int LAUNCHPAD_GRID_SIZE = 8;
     // How many "modify source" buttons exist; at least one per matrix row
     private              int modifySourceButtons = 0;
-
-    // Placeholders for matrix output columns without a laser behind them. One per column: they hold the frame they
-    // were last sent for their preview, so a shared one would show whatever the last column sent.
-    private final LaserOutputWrapper[] unassignedOutputs = createUnassignedOutputs();
 
     // Program control flow
     private final Settings                          settings;
@@ -130,8 +116,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final List<UndoableAction>              redoList     = new ArrayList<>();
 
     // Laser processing
-    private final EtherdreamOutput                discoverDevice = new EtherdreamOutput();
-    private final Map<String, LaserOutputWrapper> outputs        = new HashMap<>();
+    private final OutputManager outputManager;
     private final Matrix                          matrix;
     private final Chaser                          chaser;
     private final Map<String, Parameter>          parameterMap   = new HashMap<>();
@@ -161,13 +146,14 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // I/O
     private SDrop drop;
     private AudioProcessor  audioProcessor;
-    private PImage          network;
     private GuiLinearLayout workspaceButtons;
     // One button per workspace, made once and kept (in workspace order) in workspaceButtons. The new/delete buttons
     // above the list are made in UIBuilder.
     private final Map<Workspace, GuiButton> workspaceButtonMap = new LinkedHashMap<>();
     // Work handed over from other threads (e.g. file chooser callbacks), run at the start of the next frame
     private final Queue<Runnable> drawThreadTasks = new ConcurrentLinkedQueue<>();
+    private OutputAssignmentUI       outputAssignmentUI;
+    private OutputConfigurationPanel outputConfigurationPanel;
     private SourceSelectionDialog sourceSelectionDialog;
     private EffectSelectionDialog effectSelectionDialog;
     // A modal opened by an Oscillabstract element, drawn on top of everything until it's closed
@@ -221,8 +207,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
         // The matrix starts out empty: the saved sources need things that only exist once setup() has run (the
         // Oscillabstract instance, the audio processor, ...). setup() loads them, see loadSourcesFromSettings().
+        // The outputs themselves are made in setup(), see OutputManager.loadFromSettings()
+        outputManager = new OutputManager(settings);
         matrix = new Matrix(settings.getMatrixRows(), settings.getMatrixEffects(), settings.getMatrixOutputs(),
-            getOutputProvider(), optimisationSettings);
+            outputManager::getSlotOutput, optimisationSettings);
         storeMatrixSize();
 
         midiContainer = new MidiDeviceContainer();
@@ -304,12 +292,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         };
     }
 
-    private Function<Integer, LaserOutputWrapper> getOutputProvider()
-    {
-        return i -> i >= outputs.size() ? unassignedOutputs[i] :
-            outputs.values().stream().distinct().skip(i).iterator().next();
-    }
-
     /**
      * Writes the matrix size back to the settings; the matrix clamps out-of-range values from the settings file.
      */
@@ -348,29 +330,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void settings()
     {
         size(1920, 1080, P3D);
-    }
-
-    private static LaserOutputWrapper[] createUnassignedOutputs()
-    {
-        LaserOutputWrapper[] unassigned = new LaserOutputWrapper[Matrix.MAX_OUTPUTS];
-        for (int i = 0; i < unassigned.length; i++)
-        {
-            unassigned[i] = new LaserOutputWrapper(new LaserOutput()
-            {
-                @Override
-                public void projectImpl(List<IldaPoint> points)
-                {
-                    // Nothing to send to
-                }
-
-                @Override
-                public boolean isConnected()
-                {
-                    return false;
-                }
-            });
-        }
-        return unassigned;
     }
 
     /**
@@ -489,85 +448,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     private void drawOutputs()
     {
-        int x = 10;
-        int y = 200;
-        int w = 400;
-        int h = 64;
-        textAlign(RIGHT);
-        for (Etherdream detectedDevice : discoverDevice.getDetectedDevices())
-        {
-            stroke(uiConfig.getForegroundColor());
-            strokeWeight(2);
-            fill(uiConfig.getIdleColor());
-            rect(x, y, w, h, 10);
-            fill(uiConfig.getFontColor());
-            text(detectedDevice.getMac(), x + 60, y + 20, w - 70, h);
-
-            EtherdreamStatus status = detectedDevice.getBroadcast().getStatus();
-
-            if (detectedDevice.stale())
-            {
-                fill(255, 0, 0);
-            }
-            else
-            {
-                fill(0, 255, 0);
-            }
-            rect(x + 10, y + 10, h - 20, h - 20);
-            if (status.getSource() == EtherdreamSource.NETWORK_STREAMING)
-            {
-                image(network, x + h, y + 10);
-            }
-        }
-
-        x = 500;
-        w = 400;
-        h = 400;
-        for (LaserOutputWrapper wrapper : outputs.values())
-        {
-            LaserOutput output = wrapper.getWrappedOutput();
-            Bounds bounds = output.getBounds();
-            if (mousePressed && isMouseOver(x, y, x + w, y + h))
-            {
-                if (isMouseOver(x, y + h / 2, x + w / 2, y + h))
-                {
-                    bounds.setLowerLeft(getRemappedMouse(x, w, y, h));
-                }
-                if (isMouseOver(x, y, x + w / 2, y + h / 2))
-                {
-                    bounds.setUpperLeft(getRemappedMouse(x, w, y, h));
-                }
-                if (isMouseOver(x + w / 2, y, x + w, y + h / 2))
-                {
-                    bounds.setUpperRight(getRemappedMouse(x, w, y, h));
-                }
-                if (isMouseOver(x + w / 2, y + h / 2, x + w, y + h))
-                {
-                    bounds.setLowerRight(getRemappedMouse(x, w, y, h));
-                }
-                persistBounds(output, bounds);
-            }
-            stroke(255, 0, 0);
-            strokeWeight(3);
-            fill(150, 50, 50);
-            beginShape(QUADS);
-            vertex(map(bounds.getLowerLeft().x, -1, 1, x, x + w), map(bounds.getLowerLeft().y, -1, 1, y, y + h));
-            vertex(map(bounds.getUpperLeft().x, -1, 1, x, x + w), map(bounds.getUpperLeft().y, -1, 1, y, y + h));
-            vertex(map(bounds.getUpperRight().x, -1, 1, x, x + w), map(bounds.getUpperRight().y, -1, 1, y, y + h));
-            vertex(map(bounds.getLowerRight().x, -1, 1, x, x + w), map(bounds.getLowerRight().y, -1, 1, y, y + h));
-            endShape();
-            noFill();
-            stroke(uiConfig.getForegroundColor());
-            strokeWeight(1);
-            rect(x, y, w, h);
-
-            fill(uiConfig.getFontColor());
-            textAlign(LEFT);
-            text("Points: " + output.getCurrentFramePointCount(), x, y + h + 80);
-
-            x += w + 20;
-        }
-
+        outputAssignmentUI.refresh();
+        outputConfigurationPanel.draw();
     }
 
     @Override
@@ -585,16 +467,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // user
         oscillabstract = new Oscillabstract();
 
-        for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
-        {
-            LaserOutputWrapper laser = createOutput(output);
-            setBounds(output.getBounds(), laser.getWrappedOutput());
-            outputs.put(output.getAlias(), laser);
-        }
-        for (Settings.OutputSettings output : settings.getLsxOutputs())
-        {
-            outputs.put(UUID.randomUUID().toString(), createOutput(output));
-        }
+        outputManager.loadFromSettings();
 
         audioProcessor = new AudioProcessor(this);
         loadSourcesFromSettings();
@@ -604,13 +477,14 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // UI
 
         uiConfig = new UIConfig(this);
-        network = shapeToPGraphic(44, 44, uiConfig.getIdleColor(), uiConfig.getForegroundColor(),
-            loadIconShape("network").orElse(new PShape()));
         nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
             loadIconShape("next").orElse(new PShape()));
         previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
             loadIconShape("previous").orElse(new PShape()));
         tabBar = buildUI(gui, this);
+        outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
+        outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
+            UIBuilder.Tab.OUTPUTS.ordinal());
         ensureModifySourceButtons();
         refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
         sourceSelectionDialog = new SourceSelectionDialog(this);
@@ -691,11 +565,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return mouseX >= x && mouseX <= x2 && mouseY >= y && mouseY <= y2;
     }
 
-    private @NotNull PVector getRemappedMouse(int x, int w, int y, int h)
-    {
-        return new PVector(map(mouseX, x, x + w, -1, 1), map(mouseY, y, y + h, -1, 1));
-    }
-
     /**
      * Draws the modal an Oscillabstract element opened (e.g. a source's frame selection), on top of
      * everything else.
@@ -733,7 +602,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
             closeSelectionDialogs();
             closeOscillabstractModal();
-            outputs.values().forEach(LaserOutputWrapper::halt);
+            outputManager.haltAll();
             //TODO: maybe also consider disabling all active effects and sources
             key = 0;
         }
@@ -773,7 +642,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     @Override
     public void exit()
     {
-        outputs.values().forEach(LaserOutputWrapper::halt);
+        outputManager.haltAll();
         saveSettings();
         midiContainer.close();
         super.exit();
@@ -789,52 +658,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         {
             effectSelectionDialog.close();
         }
-    }
-
-    private LaserOutputWrapper createOutput(Settings.OutputSettings output)
-    {
-
-        if (output instanceof Settings.LsxOutputSettings lsxOutput)
-        {
-            return new LaserOutputWrapper(
-                new LsxOscOutput(lsxOutput.getTimeline(), lsxOutput.getFrameNumber(), lsxOutput.getHost(),
-                    lsxOutput.getPort()));
-        }
-        if (output instanceof Settings.EtherdreamOutputSettings etherdreamSettings)
-        {
-            EtherdreamOutput etherdreamOutput = new EtherdreamOutput().setAlias(etherdreamSettings.getAlias());
-            if (etherdreamSettings.isInvertX())
-            {
-                etherdreamOutput.option(OutputOption.INVERT_X);
-            }
-            if (etherdreamSettings.isInvertY())
-            {
-                etherdreamOutput.option(OutputOption.INVERT_Y);
-            }
-            etherdreamOutput.setIntensity(etherdreamSettings.getIntensity());
-            return new LaserOutputWrapper(etherdreamOutput);
-        }
-        throw new IllegalStateException("Unknown output type");
-    }
-
-    public void setBounds(Bounds bounds, LaserOutput laser)
-    {
-        Bounds existingBounds = laser.getBounds();
-        if (bounds != null)
-        {
-            existingBounds.setLowerLeft(bounds.getLowerLeft());
-            existingBounds.setLowerRight(bounds.getLowerRight());
-            existingBounds.setUpperRight(bounds.getUpperRight());
-            existingBounds.setUpperLeft(bounds.getUpperLeft());
-        }
-        else
-        {
-            existingBounds.setLowerLeft(new PVector(-1, 1));
-            existingBounds.setLowerRight(new PVector(1, 1));
-            existingBounds.setUpperRight(new PVector(1, -1));
-            existingBounds.setUpperLeft(new PVector(-1, -1));
-        }
-        persistBounds(laser, existingBounds);
     }
 
     /**
@@ -974,6 +797,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void resizeMatrix(int rows, int effects, int outputs)
     {
         matrix.resize(rows, effects, outputs);
+        // Outputs in slots that are no longer in the matrix get no new frames; don't let them keep the last one
+        outputManager.blankSlotsFrom(matrix.getOutputs());
         storeMatrixSize();
         ensureModifySourceButtons();
     }
@@ -1087,15 +912,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         oscState.setY(oscY);
         oscState.setWidth(oscWidth);
         oscState.setHeight(oscHeight);
-    }
-
-    private void persistBounds(LaserOutput laser, Bounds existingBounds)
-    {
-        if (laser instanceof EtherdreamOutput etherdream)
-        {
-            settings.getEtherdreamOutputs().stream().filter(output -> output.getAlias().equals(etherdream.getAlias()))
-                    .forEach(output -> output.setBounds(existingBounds));
-        }
     }
 
     /**
@@ -1300,8 +1116,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     public void removeOutput(String id)
     {
-        Optional.ofNullable(outputs.get(id)).ifPresent(LaserOutputWrapper::halt);
-        outputs.remove(id);
+        outputManager.removeOutput(id);
     }
 
     @Override

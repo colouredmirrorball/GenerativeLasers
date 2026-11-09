@@ -11,33 +11,9 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 
 public class Settings
 {
-    public static class LsxOutputSettings extends OutputSettings
-    {
-
-        int timeline;
-        int frameNumber;
-
-        public int getFrameNumber()
-        {
-            return frameNumber;
-        }
-
-        public void setFrameNumber(int frameNumber)
-        {
-            this.frameNumber = frameNumber;
-        }
-
-        public int getTimeline()
-        {
-            return timeline;
-        }
-
-        public void setTimeline(int timeline)
-        {
-            this.timeline = timeline;
-        }
-
-    }
+    // The output in every matrix output slot, by OutputManager id; null for an empty slot. Null as a whole for
+    // settings files from before slots existed: then the configured outputs fill the slots in order.
+    private List<String> outputSlots;
 
     public static class EtherdreamOutputSettings extends OutputSettings
     {
@@ -143,6 +119,11 @@ public class Settings
     private int matrixRows    = 8;
     private int matrixEffects = 4;
     private int matrixOutputs = 4;
+
+    public List<String> getOutputSlots()
+    {
+        return outputSlots;
+    }
     // The effect in every effect column, by EffectType name
     private List<String> matrixEffectTypes = new ArrayList<>();
 
@@ -197,6 +178,51 @@ public class Settings
     public void setMatrixOutputs(int matrixOutputs)
     {
         this.matrixOutputs = matrixOutputs;
+    }
+
+    public void setOutputSlots(List<String> outputSlots)
+    {
+        this.outputSlots = outputSlots;
+    }
+
+    public static class LsxOutputSettings extends OutputSettings
+    {
+
+        int timeline;
+        int frameNumber;
+        // Full power for settings files from before LSX outputs had an intensity
+        private float intensity = 1f;
+
+        public float getIntensity()
+        {
+            return intensity;
+        }
+
+        public void setIntensity(float intensity)
+        {
+            this.intensity = intensity;
+        }
+
+        public int getFrameNumber()
+        {
+            return frameNumber;
+        }
+
+        public void setFrameNumber(int frameNumber)
+        {
+            this.frameNumber = frameNumber;
+        }
+
+        public int getTimeline()
+        {
+            return timeline;
+        }
+
+        public void setTimeline(int timeline)
+        {
+            this.timeline = timeline;
+        }
+
     }
 
     public List<SourceSettings> getSources()

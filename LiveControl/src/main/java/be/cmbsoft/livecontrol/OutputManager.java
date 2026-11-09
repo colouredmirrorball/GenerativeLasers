@@ -1,0 +1,441 @@
+package be.cmbsoft.livecontrol;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import be.cmbsoft.ilda.IldaPoint;
+import be.cmbsoft.laseroutput.Bounds;
+import be.cmbsoft.laseroutput.EtherdreamOutput;
+import be.cmbsoft.laseroutput.LaserOutput;
+import be.cmbsoft.laseroutput.LsxOscOutput;
+import be.cmbsoft.laseroutput.OutputOption;
+import be.cmbsoft.laseroutput.etherdream.Etherdream;
+import be.cmbsoft.laseroutput.etherdream.EtherdreamDiscoverer;
+import be.cmbsoft.livecontrol.settings.Settings;
+import processing.core.PVector;
+
+import static be.cmbsoft.livecontrol.LiveControl.log;
+
+/**
+ * Keeps track of the laser outputs and which matrix output column ("slot") each of them is in.
+ * <p>
+ * Outputs are known by an id. Configured outputs are the ones in the settings; detected outputs are Etherdreams found
+ * on the network. A detected output that isn't configured yet gets configured when it's put in a slot. The slots are
+ * stored in the settings, so an output stays in its slot when it's no longer detected (it just isn't connected).
+ */
+public class OutputManager
+{
+    // Etherdreams that are put in a slot for the first time start out dimmed, like the default output
+    public static final  float  DEFAULT_ETHERDREAM_INTENSITY = 0.2f;
+    private static final String ETHERDREAM_PREFIX            = "etherdream:";
+    private static final String LSX_PREFIX                   = "lsx:";
+    private final Settings                             settings;
+    // Configured outputs by id, in the order of the settings
+    private final Map<String, LaserOutputWrapper>      outputs        = new LinkedHashMap<>();
+    // The settings of every configured output, by id, to store changes made in the UI in
+    private final Map<String, Settings.OutputSettings> outputSettings = new LinkedHashMap<>();
+    // Placeholders for slots without a laser behind them. One per slot: they hold the frame they were last sent for
+    // their preview, so a shared one would show whatever the last slot sent.
+    private final LaserOutputWrapper[]                 unassigned     = createUnassignedOutputs();
+    // The id of the output in every slot, null for an empty slot
+    private final String[]                             slots          = new String[Matrix.MAX_OUTPUTS];
+    private final Map<String, Etherdream>              detectedEtherdreams;
+
+    public OutputManager(Settings settings)
+    {
+        this.settings = settings;
+        EtherdreamDiscoverer.startIfYouWerent();
+        detectedEtherdreams = EtherdreamDiscoverer.getDevices();
+    }
+
+    private static LaserOutputWrapper[] createUnassignedOutputs()
+    {
+        LaserOutputWrapper[] placeholders = new LaserOutputWrapper[Matrix.MAX_OUTPUTS];
+        for (int i = 0; i < placeholders.length; i++)
+        {
+            placeholders[i] = new LaserOutputWrapper(new LaserOutput()
+            {
+                @Override
+                public void projectImpl(List<IldaPoint> points)
+                {
+                    // Nothing to send to
+                }
+
+                @Override
+                public boolean isConnected()
+                {
+                    return false;
+                }
+            });
+        }
+        return placeholders;
+    }
+
+    /**
+     * Creates the configured outputs and puts them in their slots. Call once, at startup.
+     */
+    public void loadFromSettings()
+    {
+        for (Settings.EtherdreamOutputSettings output : settings.getEtherdreamOutputs())
+        {
+            LaserOutputWrapper laser = createOutput(output);
+            setBounds(output.getBounds(), laser.getWrappedOutput());
+            String id = etherdreamId(output.getAlias());
+            outputs.putIfAbsent(id, laser);
+            outputSettings.putIfAbsent(id, output);
+        }
+        for (Settings.LsxOutputSettings output : settings.getLsxOutputs())
+        {
+            String id = lsxId(output);
+            if (!outputs.containsKey(id))
+            {
+                outputs.put(id, createOutput(output));
+                outputSettings.put(id, output);
+            }
+        }
+
+        List<String> saved = settings.getOutputSlots();
+        if (saved == null)
+        {
+            // Settings from before slots existed: the outputs used to fill the matrix columns in order
+            List<String> ids = new ArrayList<>(outputs.keySet());
+            for (int i = 0; i < Math.min(ids.size(), slots.length); i++)
+            {
+                slots[i] = ids.get(i);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < Math.min(saved.size(), slots.length); i++)
+            {
+                String id = saved.get(i);
+                // Only outputs that are still configured, and each one only once
+                if (id != null && outputs.containsKey(id) && !Arrays.asList(slots).contains(id))
+                {
+                    slots[i] = id;
+                }
+            }
+        }
+        storeSlots();
+    }
+
+    private LaserOutputWrapper createOutput(Settings.OutputSettings output)
+    {
+        if (output instanceof Settings.LsxOutputSettings lsxOutput)
+        {
+            LsxOscOutput lsxOscOutput = new LsxOscOutput(lsxOutput.getTimeline(), lsxOutput.getFrameNumber(),
+                lsxOutput.getHost(), lsxOutput.getPort());
+            lsxOscOutput.setIntensity(lsxOutput.getIntensity());
+            return new LaserOutputWrapper(lsxOscOutput);
+        }
+        if (output instanceof Settings.EtherdreamOutputSettings etherdreamSettings)
+        {
+            EtherdreamOutput etherdreamOutput = new EtherdreamOutput().setAlias(etherdreamSettings.getAlias());
+            if (etherdreamSettings.isInvertX())
+            {
+                etherdreamOutput.option(OutputOption.INVERT_X);
+            }
+            if (etherdreamSettings.isInvertY())
+            {
+                etherdreamOutput.option(OutputOption.INVERT_Y);
+            }
+            etherdreamOutput.setIntensity(etherdreamSettings.getIntensity());
+            return new LaserOutputWrapper(etherdreamOutput);
+        }
+        throw new IllegalStateException("Unknown output type");
+    }
+
+    private void setBounds(Bounds bounds, LaserOutput laser)
+    {
+        Bounds existingBounds = laser.getBounds();
+        if (bounds != null)
+        {
+            existingBounds.setLowerLeft(bounds.getLowerLeft());
+            existingBounds.setLowerRight(bounds.getLowerRight());
+            existingBounds.setUpperRight(bounds.getUpperRight());
+            existingBounds.setUpperLeft(bounds.getUpperLeft());
+        }
+        else
+        {
+            existingBounds.setLowerLeft(new PVector(-1, 1));
+            existingBounds.setLowerRight(new PVector(1, 1));
+            existingBounds.setUpperRight(new PVector(1, -1));
+            existingBounds.setUpperLeft(new PVector(-1, -1));
+        }
+        persistBounds(laser, existingBounds);
+    }
+
+    private static String etherdreamId(String alias)
+    {
+        return ETHERDREAM_PREFIX + (alias == null ? "any" : alias);
+    }
+
+    private static String lsxId(Settings.LsxOutputSettings output)
+    {
+        return LSX_PREFIX + output.getHost() + ":" + output.getPort() + "/" + output.getTimeline() + "/"
+            + output.getFrameNumber();
+    }
+
+    private void storeSlots()
+    {
+        settings.setOutputSlots(getSlots());
+    }
+
+    /**
+     * Stores the bounds of an output in the settings (only Etherdream settings have bounds).
+     */
+    public void persistBounds(LaserOutput laser, Bounds bounds)
+    {
+        if (laser instanceof EtherdreamOutput etherdream)
+        {
+            settings.getEtherdreamOutputs().stream()
+                    .filter(output -> Objects.equals(output.getAlias(), etherdream.getAlias()))
+                    .forEach(output -> output.setBounds(bounds));
+        }
+    }
+
+    /**
+     * A copy of the ids in all slots, null for empty ones. See {@link #setSlots(List)}.
+     */
+    public List<String> getSlots()
+    {
+        return new ArrayList<>(Arrays.asList(slots));
+    }
+
+    /**
+     * Puts the given outputs in the slots, e.g. to undo a change. Outputs that are no longer in a slot are blanked.
+     */
+    public void setSlots(List<String> newSlots)
+    {
+        Set<String> before = new LinkedHashSet<>(Arrays.asList(slots));
+        Arrays.fill(slots, null);
+        for (int i = 0; i < Math.min(newSlots.size(), slots.length); i++)
+        {
+            String id = newSlots.get(i);
+            slots[i] = id != null && outputs.containsKey(id) ? id : null;
+        }
+        before.removeAll(Arrays.asList(slots));
+        before.stream().filter(Objects::nonNull).map(outputs::get).filter(Objects::nonNull).forEach(this::blank);
+        storeSlots();
+    }
+
+    /**
+     * A configured output, or null when there's no configured output with that id (e.g. one that's only detected).
+     */
+    public LaserOutputWrapper getOutput(String id)
+    {
+        return id == null ? null : outputs.get(id);
+    }
+
+    /**
+     * The intensity of a configured output, as a fraction: 0 is off, 1 is full power.
+     */
+    public float getIntensity(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output == null ? 0 : output.getWrappedOutput().getIntensity();
+    }
+
+    /**
+     * Changes the intensity of a configured output right away, and stores it in the settings.
+     */
+    public void setIntensity(String id, float intensity)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output == null)
+        {
+            return;
+        }
+        output.getWrappedOutput().setIntensity(intensity);
+        float clamped = output.getWrappedOutput().getIntensity();
+        switch (outputSettings.get(id))
+        {
+            case Settings.EtherdreamOutputSettings etherdream -> etherdream.setIntensity(clamped);
+            case Settings.LsxOutputSettings lsx -> lsx.setIntensity(clamped);
+            case null, default ->
+            {
+                // Nothing to store
+            }
+        }
+    }
+
+    public boolean isConfigured(String id)
+    {
+        return outputs.containsKey(id);
+    }
+
+    /**
+     * The slot an output is in, or -1 when it isn't in one.
+     */
+    public int getSlotOf(String id)
+    {
+        return Arrays.asList(slots).indexOf(id);
+    }
+
+    /**
+     * The id of the output in a slot, or null when it's empty.
+     */
+    public String getSlot(int slot)
+    {
+        return slots[slot];
+    }
+
+    /**
+     * Puts an output in a slot. When it was in another slot, that one becomes empty; the output that was in the
+     * slot, if any, becomes unassigned. A detected output that isn't configured yet is configured first.
+     *
+     * @return whether the output could be assigned (false for an unknown id)
+     */
+    public boolean assign(String id, int slot)
+    {
+        if (!outputs.containsKey(id) && !configureDetected(id))
+        {
+            return false;
+        }
+        List<String> next = getSlots();
+        next.replaceAll(existing -> id.equals(existing) ? null : existing);
+        next.set(slot, id);
+        setSlots(next);
+        log("Output " + getLabel(id) + " assigned to slot " + (slot + 1));
+        return true;
+    }
+
+    private boolean configureDetected(String id)
+    {
+        if (!id.startsWith(ETHERDREAM_PREFIX) || !getDetectedIds().contains(id))
+        {
+            return false;
+        }
+        Settings.EtherdreamOutputSettings output = new Settings.EtherdreamOutputSettings();
+        output.setAlias(id.substring(ETHERDREAM_PREFIX.length()));
+        output.setIntensity(DEFAULT_ETHERDREAM_INTENSITY);
+        settings.getEtherdreamOutputs().add(output);
+        LaserOutputWrapper laser = createOutput(output);
+        setBounds(null, laser.getWrappedOutput());
+        outputs.put(id, laser);
+        outputSettings.put(id, output);
+        log("Configured new output " + getLabel(id));
+        return true;
+    }
+
+    public String getLabel(String id)
+    {
+        if (id.startsWith(ETHERDREAM_PREFIX))
+        {
+            return "Etherdream " + id.substring(ETHERDREAM_PREFIX.length());
+        }
+        if (id.startsWith(LSX_PREFIX))
+        {
+            return "LSX " + id.substring(LSX_PREFIX.length());
+        }
+        return id;
+    }
+
+    private Set<String> getDetectedIds()
+    {
+        Set<String> ids = new LinkedHashSet<>();
+        synchronized (detectedEtherdreams)
+        {
+            detectedEtherdreams.keySet().forEach(mac -> ids.add(etherdreamId(mac)));
+        }
+        return ids;
+    }
+
+    private void blank(LaserOutputWrapper output)
+    {
+        output.project(List.of());
+    }
+
+    /**
+     * Blanks the outputs in the slots from the given one on, e.g. when the matrix gets fewer output columns: they
+     * aren't sent new frames any more, and would keep projecting their last one.
+     */
+    public void blankSlotsFrom(int firstSlot)
+    {
+        for (int slot = firstSlot; slot < slots.length; slot++)
+        {
+            blank(getSlotOutput(slot));
+        }
+    }
+
+    /**
+     * The output in a slot, or a placeholder that sends nowhere when the slot is empty.
+     */
+    public LaserOutputWrapper getSlotOutput(int slot)
+    {
+        String             id     = slots[slot];
+        LaserOutputWrapper output = id == null ? null : outputs.get(id);
+        return output == null ? unassigned[slot] : output;
+    }
+
+    /**
+     * The configured and detected outputs that aren't in a slot, sorted by label.
+     */
+    public List<String> getUnassigned()
+    {
+        Set<String> ids = new LinkedHashSet<>(outputs.keySet());
+        ids.addAll(getDetectedIds());
+        Arrays.asList(slots).forEach(ids::remove);
+        List<String> sorted = new ArrayList<>(ids);
+        sorted.sort(Comparator.comparing(this::getLabel));
+        return sorted;
+    }
+
+    /**
+     * Whether the output can be reached: a configured output that's connected, or a detected one that was heard
+     * from recently.
+     */
+    public boolean isConnected(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output != null)
+        {
+            return output.getWrappedOutput().isConnected();
+        }
+        if (id.startsWith(ETHERDREAM_PREFIX))
+        {
+            synchronized (detectedEtherdreams)
+            {
+                Etherdream device = detectedEtherdreams.get(id.substring(ETHERDREAM_PREFIX.length()));
+                return device != null && !device.stale();
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Stops and forgets a configured output (it stays in the settings).
+     */
+    public void removeOutput(String id)
+    {
+        LaserOutputWrapper output = outputs.remove(id);
+        if (output != null)
+        {
+            output.halt();
+            unassign(id);
+        }
+    }
+
+    /**
+     * Takes an output out of its slot.
+     */
+    public void unassign(String id)
+    {
+        List<String> next = getSlots();
+        next.replaceAll(existing -> id.equals(existing) ? null : existing);
+        setSlots(next);
+    }
+
+    public void haltAll()
+    {
+        outputs.values().forEach(LaserOutputWrapper::halt);
+    }
+
+}
