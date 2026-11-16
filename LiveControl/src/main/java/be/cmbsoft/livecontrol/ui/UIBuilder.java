@@ -7,6 +7,7 @@ import be.cmbsoft.livecontrol.actions.ChaseDisabledAction;
 import be.cmbsoft.livecontrol.actions.ChaseEnabledAction;
 import be.cmbsoft.livecontrol.actions.FlashDisabledAction;
 import be.cmbsoft.livecontrol.actions.FlashEnabledAction;
+import cmbsoft.cgui.actions.IAction;
 import cmbsoft.cgui.widgets.AnchoredPositionCalculator;
 import cmbsoft.cgui.widgets.GUI;
 import cmbsoft.cgui.widgets.GUIContainer;
@@ -167,9 +168,18 @@ public class UIBuilder
            .addVisibility(ignored -> parent.getOscillabstract().getActiveWorkspace() != null)
            .setGroupIndex(OSCILLABSTRACT.ordinal());
 
+        // Save / load / reset the selected workspace, on a second row. Also only there when a workspace is selected.
+        int secondRowY = WORKSPACE_TOOLBAR_Y + WORKSPACE_ICON_SIZE + 16;
+        workspaceToolbarButton(gui, parent, "Save workspace", "save", 0, secondRowY,
+            "Save the selected workspace to a .osc file", parent::saveActiveWorkspace);
+        workspaceToolbarButton(gui, parent, "Load workspace", "load", 1, secondRowY,
+            "Replace the selected workspace with one from a .osc file", parent::loadIntoActiveWorkspace);
+        workspaceToolbarButton(gui, parent, "Reset workspace", "reset", 2, secondRowY,
+            "Clear the selected workspace", parent::confirmResetActiveWorkspace);
+
         // The workspace list (filled by LiveControl.refreshWorkspaceButtons()): a column down the left, below the
         // buttons, as tall as the window allows
-        int listY = WORKSPACE_TOOLBAR_Y + WORKSPACE_ICON_SIZE + 16;
+        int listY = secondRowY + WORKSPACE_ICON_SIZE + 16;
         parent.setOscillabstractWorkspaceButtons(gui.addLinearLayout()
                                                     .setOrientation(GuiLinearLayout.Orientation.VERTICAL)
                                                     .setPosition(10, listY)
@@ -184,6 +194,21 @@ public class UIBuilder
                                                     })
                                                     .setSpacing(10)
                                                     .setGroupIndex(OSCILLABSTRACT.ordinal()));
+    }
+
+    /**
+     * An icon button in the workspace toolbar that acts on the selected workspace, so it's only shown when there is
+     * one. column is the position in the row, starting at 0.
+     */
+    private static void workspaceToolbarButton(GUI gui, LiveControl parent, String name, String icon, int column,
+        int y, String infoText, IAction action)
+    {
+        gui.addMultipleImagesButton(name, parent.getIcon(icon, WORKSPACE_ICON_SIZE, WORKSPACE_ICON_SIZE))
+           .setPosition(10 + column * (WORKSPACE_ICON_SIZE + 16), y)
+           .setInfoText(infoText)
+           .setPressAction(action)
+           .addVisibility(ignored -> parent.getOscillabstract().getActiveWorkspace() != null)
+           .setGroupIndex(OSCILLABSTRACT.ordinal());
     }
 
     /**

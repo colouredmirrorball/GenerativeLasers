@@ -47,6 +47,7 @@ import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
 import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
+import be.cmbsoft.livecontrol.ui.FileChooser;
 import be.cmbsoft.livecontrol.ui.OutputAssignmentUI;
 import be.cmbsoft.livecontrol.ui.OutputConfigurationPanel;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
@@ -159,7 +160,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // A modal opened by an Oscillabstract element, drawn on top of everything until it's closed
     private Modal oscModal;
     private boolean suppressNextClick;
-    private volatile int pendingIldaFolderRow = -1;
+    // Saved Oscillabstract workspaces: JSON, in files with their own extension
+    private static final String WORKSPACE_EXTENSION        = "osc";
+    private static final String WORKSPACE_FILE_DESCRIPTION = "Oscillabstract workspace";
 
     public LiveControl()
     {
@@ -1098,6 +1101,75 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         log("Deleted workspace " + workspace.getName());
     }
 
+    public void saveActiveWorkspace()
+    {
+        Workspace workspace = oscillabstract.getActiveWorkspace();
+        if (workspace == null)
+        {
+            return;
+        }
+        String fileName = workspace.getName().replaceAll("[\\\\/:*?\"<>|]", "_") + "." + WORKSPACE_EXTENSION;
+        // The chooser calls back on the Swing thread, so hand the work to the draw thread
+        FileChooser.save("Save workspace", WORKSPACE_FILE_DESCRIPTION, WORKSPACE_EXTENSION,
+            new File(sketchPath(), fileName), target -> drawThreadTasks.add(() ->
+            {
+                try
+                {
+                    Oscillabstract.writeWorkspace(workspace, target);
+                    log("Saved workspace " + workspace.getName() + " to " + target);
+                }
+                catch (Exception e)
+                {
+                    error("Could not save workspace " + workspace.getName() + " to " + target, e);
+                }
+            }));
+    }
+
+    public void loadIntoActiveWorkspace()
+    {
+        Workspace workspace = oscillabstract.getActiveWorkspace();
+        if (workspace == null)
+        {
+            return;
+        }
+        // The chooser calls back on the Swing thread, so hand the work to the draw thread
+        FileChooser.open("Load workspace", WORKSPACE_FILE_DESCRIPTION, WORKSPACE_EXTENSION, new File(sketchPath()),
+            file -> drawThreadTasks.add(() ->
+            {
+                if (!oscillabstract.getWorkspaces().contains(workspace))
+                {
+                    log("Workspace " + workspace.getName() + " was deleted, not loading " + file);
+                    return;
+                }
+                try
+                {
+                    workspace.copyFrom(Oscillabstract.readWorkspace(file));
+                    log("Loaded " + file + " into workspace " + workspace.getName());
+                }
+                catch (Exception e)
+                {
+                    error("Could not load workspace from " + file, e);
+                }
+            }));
+    }
+
+    public void confirmResetActiveWorkspace()
+    {
+        Workspace workspace = oscillabstract.getActiveWorkspace();
+        if (workspace == null)
+        {
+            return;
+        }
+        showModal(new ConfirmationModal("Reset workspace", "Remove everything from \"" + workspace.getName()
+            + "\"? This can't be undone.", "Reset", () ->
+        {
+            if (oscillabstract.getActiveWorkspace() == workspace)
+            {
+                oscillabstract.resetWorkspace(oscState);
+            }
+        }));
+    }
+
     private void initOscillabstract()
     {
         refreshWorkspaceButtons();
@@ -1376,10 +1448,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
      */
     public void replaceSource(int row, SourceSelectionDialog.SourceType type) {
         switch (type) {
-            case ILDA_FOLDER -> {
-                pendingIldaFolderRow = row;
-                selectFolder("Select a folder with ILDA files", "ildaFolderSelected", null, this);
-            }
+            // The chooser calls back on the Swing thread, so hand the work to the draw thread
+            case ILDA_FOLDER -> FileChooser.openFolder("Select a folder with ILDA files", lastIldaFolder(),
+                folder -> drawThreadTasks.add(() ->
+                {
+                    settings.setLastIldaFolder(folder.getAbsolutePath());
+                    applySource(row, new IldaFolderPlayerSourceWrapper(folder, this));
+                }));
             case AUDIO -> applySource(row, new AudioEffectsSourceWrapper(this));
             case BEAMS -> applySource(row, new BeamSourceWrapper(this));
             // Always a new workspace of its own, which becomes the selected one in the Oscillabstract tab
@@ -1389,15 +1464,15 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    // Reflexive usage by Processing's selectFolder(); runs on another thread, so hand the work to the draw thread
-    public void ildaFolderSelected(File folder) {
-        int row = pendingIldaFolderRow;
-        pendingIldaFolderRow = -1;
-        if (folder == null || row < 0) {
-            return; // Chooser was cancelled
-        }
-        drawThreadTasks.add(
-            () -> applySource(row, new IldaFolderPlayerSourceWrapper(folder, this)));
+    /**
+     * The folder last picked for an ILDA folder source, or null when there is none or it's gone.
+     */
+    private File lastIldaFolder()
+    {
+        return Optional.ofNullable(settings.getLastIldaFolder())
+                       .map(File::new)
+                       .filter(File::isDirectory)
+                       .orElse(null);
     }
 
     private void applySource(int row, SourceWrapper source) {

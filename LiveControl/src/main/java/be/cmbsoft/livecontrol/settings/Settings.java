@@ -110,6 +110,8 @@ public class Settings
     // ILDA files dropped on the Oscillabstract tab, in the order they were loaded. Oscisources refer to their frames
     // by index, so the order matters.
     private final List<String> oscillabstractFiles = new ArrayList<>();
+    // The folder last picked for an ILDA folder source, so the folder chooser starts there next time
+    private String lastIldaFolder;
     private       List<SourceSettings>           sources;
     private       String                         midiMatrixInputDevice;
     private       String                         midiMatrixOutputDevice;
@@ -283,6 +285,16 @@ public class Settings
     public List<String> getOscillabstractFiles()
     {
         return oscillabstractFiles;
+    }
+
+    public String getLastIldaFolder()
+    {
+        return lastIldaFolder;
+    }
+
+    public void setLastIldaFolder(String lastIldaFolder)
+    {
+        this.lastIldaFolder = lastIldaFolder;
     }
 
     public List<LsxOutputSettings> getLsxOutputs()
