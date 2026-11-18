@@ -68,6 +68,7 @@ import processing.core.PFont;
 import processing.core.PGraphics;
 import processing.core.PImage;
 import processing.core.PShape;
+import processing.event.MouseEvent;
 import sojamo.drop.DropEvent;
 import sojamo.drop.SDrop;
 
@@ -397,6 +398,17 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             {
                 error("Error when processing mouse press in Oscillabstract workspace!", e);
             }
+        }
+    }
+
+    @Override
+    public void mouseWheel(MouseEvent event)
+    {
+        // Zoom the Oscillabstract workspace around the mouse
+        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
+        {
+            updateProgramState();
+            oscillabstract.mouseWheel(oscState, event.getCount());
         }
     }
 
