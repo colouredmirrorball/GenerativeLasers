@@ -2,6 +2,10 @@ package be.cmbsoft.livecontrol;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -89,6 +93,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // Program control flow
     private final Settings                          settings;
     private final File                              settingsFile = new File("settings.json");
+    // How long the settings have to stay the same after a change before they're saved, in milliseconds
+    private static final int     SETTINGS_AUTOSAVE_DELAY = 1000;
+    // Set by markSettingsChanged(), possibly from another thread
+    private volatile     boolean settingsChanged;
+    private volatile     int     settingsChangedAt;
     private final ObjectMapper                      objectMapper;
     // Runs the workspace copies of Oscillabstract effects, see OscillabstractEffect
     private final OscillabstractEffect.Host effectHost = new OscillabstractEffect.Host()
@@ -424,8 +433,76 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         updateProgramState();
     }
 
+    @Override
+    public void draw()
+    {
+        updateProgramState();
+        Runnable task;
+        while ((task = drawThreadTasks.poll()) != null) {
+            task.run();
+        }
+        autosaveSettings();
+        // While a selection dialog is open, hide the click from everything underneath it
+        boolean dialogClick = (sourceSelectionDialog.isOpen() || effectSelectionDialog.isOpen()) && mouseClicked;
+        if (dialogClick || oscModal != null) {
+            mouseClicked = false;
+        }
+        background(uiConfig.getBackgroundColor());
+        if (prevWidth != width || prevHeight != height)
+        {
+            prevWidth = width;
+            prevHeight = height;
+            sizeOscillabstractPanel();
+        }
+
+        // On its own tab, drawOscillabstract() runs and draws the workspaces. Everywhere else they still have to run,
+        // or Oscillabstract sources freeze in the matrix.
+        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT)
+        {
+            processOscillabstract();
+        }
+        processLasers();
+
+        switch (activeTab)
+        {
+            case DEFAULT -> drawDefault();
+            case OUTPUTS -> drawOutputs();
+            case OSCILLABSTRACT -> drawOscillabstract();
+            case SETTINGS -> drawSettings();
+            case ABOUT -> drawAbout();
+        }
+        gui.update();
+        // Only a click that happened while the dialog was already open reaches it; this keeps the click that opened
+        // it from immediately counting as a click outside the panel.
+        mouseClicked = dialogClick;
+        sourceSelectionDialog.draw(g);
+        effectSelectionDialog.draw(g);
+        drawOscillabstractModal();
+        mouseClicked = false;
+        mouseReleased = false;
+        mouseDragged = false;
+
+        textFont(getFont(12));
+        fill(255);
+        text("FPS: " + (int) frameRate, width - 210, 10);
+    }
+
+    /**
+     * Saves the settings once they changed and then stayed the same for a moment, so a burst of changes (undoing a
+     * few times in a row, ...) is written once. Runs on the draw thread, like the changes to what's saved.
+     */
+    private void autosaveSettings()
+    {
+        if (settingsChanged && millis() - settingsChangedAt >= SETTINGS_AUTOSAVE_DELAY)
+        {
+            saveSettings();
+        }
+    }
+
     private void saveSettings()
     {
+        // Changes from here on need another save
+        settingsChanged = false;
         try
         {
             settings.getSources().clear();
@@ -438,11 +515,19 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                     ? effect.getWorkspace() : null);
             }
             settings.setMatrixEffectWorkspaces(effectWorkspaces);
-            if (!settingsFile.exists() && !settingsFile.createNewFile())
+            // Write a temporary file and swap it in, so stopping the program in the middle of writing can't leave a
+            // half-written settings file behind
+            Path target    = settingsFile.toPath().toAbsolutePath();
+            Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
+            objectMapper.writeValue(temporary.toFile(), settings);
+            try
             {
-                log("Could not create settings file!");
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             }
-            objectMapper.writeValue(settingsFile, settings);
+            catch (AtomicMoveNotSupportedException e)
+            {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
             log("Persisted the settings");
         }
         catch (Exception e)
@@ -515,57 +600,41 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         hint(ENABLE_DEPTH_TEST);
     }
 
-    @Override
-    public void draw()
+    /**
+     * An ILDA file or a folder with ILDA files was dropped on the Oscillabstract workspace: its frames become available
+     * to Oscisources, and the files are remembered in the settings.
+     */
+    private void handleOscillabstractDrop(DropEvent event)
     {
-        updateProgramState();
-        Runnable task;
-        while ((task = drawThreadTasks.poll()) != null) {
-            task.run();
-        }
-        // While a selection dialog is open, hide the click from everything underneath it
-        boolean dialogClick = (sourceSelectionDialog.isOpen() || effectSelectionDialog.isOpen()) && mouseClicked;
-        if (dialogClick || oscModal != null) {
-            mouseClicked = false;
-        }
-        background(uiConfig.getBackgroundColor());
-        if (prevWidth != width || prevHeight != height)
+        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT || !event.isFile())
         {
-            prevWidth = width;
-            prevHeight = height;
-            sizeOscillabstractPanel();
+            return;
         }
-
-        // On its own tab, drawOscillabstract() runs and draws the workspaces. Everywhere else they still have to run,
-        // or Oscillabstract sources freeze in the matrix.
-        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT)
+        File   dropped = event.file();
+        File[] files   = dropped.isDirectory() ? dropped.listFiles() : new File[]{dropped};
+        if (files == null)
         {
-            processOscillabstract();
+            return;
         }
-        processLasers();
-
-        switch (activeTab)
+        Arrays.sort(files); // listFiles() has no defined order, but the order of the frames matters
+        for (File file : files)
         {
-            case DEFAULT -> drawDefault();
-            case OUTPUTS -> drawOutputs();
-            case OSCILLABSTRACT -> drawOscillabstract();
-            case SETTINGS -> drawSettings();
-            case ABOUT -> drawAbout();
+            if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".ild"))
+            {
+                continue;
+            }
+            String path = file.getAbsolutePath();
+            if (settings.getOscillabstractFiles().contains(path))
+            {
+                log("Already loaded: " + path);
+                continue;
+            }
+            if (loadOscillabstractFile(file))
+            {
+                settings.getOscillabstractFiles().add(path);
+                markSettingsChanged();
+            }
         }
-        gui.update();
-        // Only a click that happened while the dialog was already open reaches it; this keeps the click that opened
-        // it from immediately counting as a click outside the panel.
-        mouseClicked = dialogClick;
-        sourceSelectionDialog.draw(g);
-        effectSelectionDialog.draw(g);
-        drawOscillabstractModal();
-        mouseClicked = false;
-        mouseReleased = false;
-        mouseDragged = false;
-
-        textFont(getFont(12));
-        fill(255);
-        text("FPS: " + (int) frameRate, width - 210, 10);
     }
 
     private void drawAbout()
@@ -900,39 +969,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     /**
-     * An ILDA file or a folder with ILDA files was dropped on the Oscillabstract workspace: its frames become available
-     * to Oscisources, and the files are remembered in the settings.
+     * Says the settings changed, so they're saved soon (see {@link #autosaveSettings()}). Call it after every change
+     * that ends up in the settings file. Safe to call from any thread.
      */
-    private void handleOscillabstractDrop(DropEvent event)
+    public void markSettingsChanged()
     {
-        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT || !event.isFile())
-        {
-            return;
-        }
-        File   dropped = event.file();
-        File[] files   = dropped.isDirectory() ? dropped.listFiles() : new File[]{dropped};
-        if (files == null)
-        {
-            return;
-        }
-        Arrays.sort(files); // listFiles() has no defined order, but the order of the frames matters
-        for (File file : files)
-        {
-            if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".ild"))
-            {
-                continue;
-            }
-            String path = file.getAbsolutePath();
-            if (settings.getOscillabstractFiles().contains(path))
-            {
-                log("Already loaded: " + path);
-                continue;
-            }
-            if (loadOscillabstractFile(file))
-            {
-                settings.getOscillabstractFiles().add(path);
-            }
-        }
+        settingsChangedAt = millis();
+        settingsChanged = true;
     }
 
     private boolean loadOscillabstractFile(File file)
@@ -1153,6 +1196,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             gui.elements.remove(button);
         }
         refreshWorkspaceButtons();
+        markSettingsChanged();
         log("Deleted workspace " + workspace.getName());
     }
 
@@ -1198,7 +1242,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                 }
                 try
                 {
-                    workspace.copyFrom(Oscillabstract.readWorkspace(file));
+                    Workspace loaded = Oscillabstract.readWorkspace(file);
+                    // Undoable, which also gets the settings saved
+                    oscillabstract.recordEdit(workspace, () -> workspace.copyFrom(loaded));
                     log("Loaded " + file + " into workspace " + workspace.getName());
                 }
                 catch (Exception e)
@@ -1222,6 +1268,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                 action.undo();
                 actions.remove(action);
                 redoList.add(action);
+                markSettingsChanged();
             });
         }
     }
@@ -1346,6 +1393,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             action.execute();
             // Back on the undo stack, so it can be undone again (and without clearing what's left to redo)
             actions.add(action);
+            markSettingsChanged();
         }
     }
 
@@ -1361,6 +1409,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     {
         actions.add(action);
         redoList.clear();
+        markSettingsChanged();
     }
 
     /**
@@ -1566,6 +1615,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                 folder -> drawThreadTasks.add(() ->
                 {
                     settings.setLastIldaFolder(folder.getAbsolutePath());
+                    markSettingsChanged();
                     applySource(row, new IldaFolderPlayerSourceWrapper(folder, this));
                 }));
             case AUDIO -> applySource(row, new AudioEffectsSourceWrapper(this));
