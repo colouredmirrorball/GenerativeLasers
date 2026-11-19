@@ -24,6 +24,7 @@ import be.cmbsoft.ildaviewer.ProgramState;
 import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
+import be.cmbsoft.ildaviewer.oscillabstract.WorkspaceEdit;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
 import be.cmbsoft.livecontrol.actions.ReplaceEffectAction;
 import be.cmbsoft.livecontrol.actions.ReplaceSourceAction;
@@ -482,6 +483,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
         // user
         oscillabstract = new Oscillabstract();
+        oscillabstract.setEditListener(edit -> recordAction(workspaceEditAction(edit)));
 
         outputManager.loadFromSettings();
 
@@ -622,6 +624,46 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             //TODO: maybe also consider disabling all active effects and sources
             key = 0;
         }
+        else
+        {
+            handleUndoShortcut();
+        }
+    }
+
+    /**
+     * Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo (Cmd instead of Ctrl on a Mac). Not while a value is being typed
+     * in an Oscillabstract number box or a modal is open: the keys are for them then.
+     */
+    private void handleUndoShortcut()
+    {
+        boolean shortcutDown = keyEvent != null && (keyEvent.isControlDown() || keyEvent.isMetaDown());
+        if (!shortcutDown || oscModal != null || (oscillabstract != null && oscillabstract.isTyping()))
+        {
+            return;
+        }
+        int letter = typedLetter();
+        if (letter == 'Z' && !keyEvent.isShiftDown())
+        {
+            undo();
+        }
+        else if (letter == 'Y' || letter == 'Z')
+        {
+            redo();
+        }
+    }
+
+    /**
+     * The (upper case) letter on the key that was pressed, following the keyboard layout. With Ctrl down, key holds a
+     * control character, so this goes by the key code. But with the OpenGL renderers (NEWT) the key code is that of
+     * the key at the same place on a US keyboard, e.g. 'W' for the Z key on AZERTY, so take NEWT's key symbol then.
+     */
+    private int typedLetter()
+    {
+        if (keyEvent.getNative() instanceof com.jogamp.newt.event.KeyEvent newtEvent)
+        {
+            return newtEvent.getKeySymbol();
+        }
+        return keyCode;
     }
 
     private void closeOscillabstractModal() {
@@ -1166,21 +1208,22 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             }));
     }
 
-    public void confirmResetActiveWorkspace()
+    public void undo()
     {
-        Workspace workspace = oscillabstract.getActiveWorkspace();
-        if (workspace == null)
+        if (actions.isEmpty())
         {
-            return;
+            log("Nothing to undo");
         }
-        showModal(new ConfirmationModal("Reset workspace", "Remove everything from \"" + workspace.getName()
-            + "\"? This can't be undone.", "Reset", () ->
+        else
         {
-            if (oscillabstract.getActiveWorkspace() == workspace)
+            Optional.ofNullable(actions.get(actions.size() - 1)).ifPresent(action ->
             {
-                oscillabstract.resetWorkspace(oscState);
-            }
-        }));
+                log("Undo");
+                action.undo();
+                actions.remove(action);
+                redoList.add(action);
+            });
+        }
     }
 
     private void initOscillabstract()
@@ -1290,16 +1333,19 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return fonts.computeIfAbsent(size, s -> createFont("Roboto", s));
     }
 
-    @Override
-    public void doAction(IAction action)
+    public void redo()
     {
-        if (action instanceof ISimpleAction simpleAction)
+        if (redoList.isEmpty())
         {
-            doAction(simpleAction);
+            log("Nothing to redo");
         }
-        else if (action instanceof UndoableAction undoableAction)
+        else
         {
-            doAction(undoableAction);
+            log("Redo");
+            UndoableAction action = redoList.removeLast();
+            action.execute();
+            // Back on the undo stack, so it can be undone again (and without clearing what's left to redo)
+            actions.add(action);
         }
     }
 
@@ -1308,11 +1354,65 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         action.execute();
     }
 
-    public void doAction(UndoableAction action)
+    /**
+     * Puts an action that has already happened on the undo stack, without executing it.
+     */
+    public void recordAction(UndoableAction action)
     {
-        action.execute();
         actions.add(action);
         redoList.clear();
+    }
+
+    /**
+     * An undoable action for an edit the user made in an Oscillabstract workspace. Undoing or redoing it shows that
+     * workspace, so the change can be seen.
+     */
+    private UndoableAction workspaceEditAction(WorkspaceEdit edit)
+    {
+        return new UndoableAction()
+        {
+            @Override
+            public void execute()
+            {
+                applyWorkspaceEdit(edit, edit::redo);
+            }
+
+            @Override
+            public void undo()
+            {
+                applyWorkspaceEdit(edit, edit::undo);
+            }
+        };
+    }
+
+    private void applyWorkspaceEdit(WorkspaceEdit edit, Runnable change)
+    {
+        // A modal can hold on to an element, which is replaced by a new one
+        closeOscillabstractModal();
+        Workspace workspace = edit.workspace();
+        // activateWorkspace() would bring back a workspace that was deleted since
+        if (oscillabstract.getWorkspaces().contains(workspace))
+        {
+            showWorkspace(workspace);
+        }
+        change.run();
+    }
+
+    public void confirmResetActiveWorkspace()
+    {
+        Workspace workspace = oscillabstract.getActiveWorkspace();
+        if (workspace == null)
+        {
+            return;
+        }
+        showModal(new ConfirmationModal("Reset workspace", "Remove everything from \"" + workspace.getName()
+            + "\"?", "Reset", () ->
+        {
+            if (oscillabstract.getActiveWorkspace() == workspace)
+            {
+                oscillabstract.resetWorkspace(oscState);
+            }
+        }));
     }
 
     @Override
@@ -1351,13 +1451,21 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return activeTab.ordinal();
     }
 
-    public void redo()
+    @Override
+    public void doAction(IAction action)
     {
-        log("redo");
-        if (!redoList.isEmpty())
+        if (action instanceof ISimpleAction simpleAction)
         {
-            redoList.getLast().execute();
-            redoList.removeLast();
+            doAction(simpleAction);
+        }
+        else if (action instanceof UndoableAction undoableAction)
+        {
+            doAction(undoableAction);
+        }
+        else
+        {
+            // E.g. a lambda: not undoable, but it should still run
+            action.execute();
         }
     }
 
@@ -1366,18 +1474,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return uiConfig;
     }
 
-    public void undo()
+    public void doAction(UndoableAction action)
     {
-        log("undo");
-        if (!actions.isEmpty())
-        {
-            Optional.ofNullable(actions.get(actions.size() - 1)).ifPresent(action ->
-            {
-                action.undo();
-                actions.remove(action);
-                redoList.add(action);
-            });
-        }
+        action.execute();
+        recordAction(action);
     }
 
     public AudioProcessor getAudioProcessor()

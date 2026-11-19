@@ -98,12 +98,13 @@ public class UIBuilder
         gui.addMultipleImagesButton("Undo", parent.getIcon("undo", UNDO_REDO_SIZE, UNDO_REDO_SIZE))
            .setPosition(upperRight(84, 10))
            .setInfoText("Undo")
-           .setPressAction(() -> parent.doAction(parent::undo))
+           // Directly: doAction() ignores plain lambdas, it only runs ISimpleActions and UndoableActions
+           .setPressAction(parent::undo)
            .setGroupIndex(GLOBAL_GROUP);
         gui.addMultipleImagesButton("Redo", parent.getIcon("redo", UNDO_REDO_SIZE, UNDO_REDO_SIZE))
            .setPosition(upperRight(10, 10))
            .setInfoText("Redo")
-           .setPressAction(() -> parent.doAction(parent::redo))
+           .setPressAction(parent::redo)
            .setGroupIndex(GLOBAL_GROUP);
 
         return tabBar;
