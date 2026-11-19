@@ -68,6 +68,7 @@ import processing.core.PFont;
 import processing.core.PGraphics;
 import processing.core.PImage;
 import processing.core.PShape;
+import processing.core.PShapeSVG;
 import processing.event.MouseEvent;
 import sojamo.drop.DropEvent;
 import sojamo.drop.SDrop;
@@ -763,7 +764,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         File   file     = sketchFile(fileName);
         if (file.exists())
         {
-            return Optional.ofNullable(loadShape(fileName));
+            return Optional.of(new PShapeSVG(loadXML(fileName)));
         }
         else
         {
@@ -785,8 +786,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         def.background(backgroundColor);
         def.fill(foregroundColor);
         def.stroke(foregroundColor);
-        shape.setStroke(foregroundColor);
-        shape.setFill(foregroundColor);
+        // Draw with the fill and stroke set above. (setFill() on a PShapeSVG doesn't reach its child paths.)
+        shape.disableStyle();
         def.shape(shape, 0, 0, width, height);
         def.endDraw();
         return def;
