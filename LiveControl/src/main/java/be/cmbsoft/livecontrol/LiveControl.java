@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 
 import org.apache.commons.collections4.queue.CircularFifoQueue;
 import org.jetbrains.annotations.NotNull;
@@ -165,6 +166,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final Map<Workspace, GuiButton> workspaceButtonMap = new LinkedHashMap<>();
     // Work handed over from other threads (e.g. file chooser callbacks), run at the start of the next frame
     private final Queue<Runnable> drawThreadTasks = new ConcurrentLinkedQueue<>();
+    // Folder the "Load" file dialog of the frame selection modal opens in; set and read on the Swing thread
+    private File lastIldaDirectory;
     private OutputAssignmentUI       outputAssignmentUI;
     private OutputConfigurationPanel outputConfigurationPanel;
     private SourceSelectionDialog sourceSelectionDialog;
@@ -562,6 +565,31 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         drop = new SDrop(this);
         initialiseState(oscState, this, "Arial", drop);
         oscState.setModalHandler(this::showModal);
+        // Used by the frame selection modal of Oscisources, which calls it on the draw thread
+        oscState.setFrameCatalogHandler(new ProgramState.FrameCatalogHandler()
+        {
+            @Override
+            public void chooseIldaFile(Consumer<File> onChosen)
+            {
+                FileChooser.open("Load an ILDA file", "ILDA files", "ild", lastIldaDirectory, file ->
+                {
+                    lastIldaDirectory = file.getParentFile();
+                    onChosen.accept(file);
+                });
+            }
+
+            @Override
+            public void loadIldaFile(File file)
+            {
+                addOscillabstractFile(file);
+            }
+
+            @Override
+            public void clearFrames()
+            {
+                clearOscillabstractFiles();
+            }
+        });
         // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
         oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
         loadOscillabstractFiles();
@@ -601,6 +629,40 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     /**
+     * Makes the frames of an ILDA file available to Oscisources and remembers the file in the settings. Files that are
+     * already loaded are skipped.
+     */
+    private void addOscillabstractFile(File file)
+    {
+        if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".ild"))
+        {
+            return;
+        }
+        String path = file.getAbsolutePath();
+        if (settings.getOscillabstractFiles().contains(path))
+        {
+            log("Already loaded: " + path);
+            return;
+        }
+        if (loadOscillabstractFile(file))
+        {
+            settings.getOscillabstractFiles().add(path);
+            markSettingsChanged();
+        }
+    }
+
+    /**
+     * Removes all frames that Oscisources can pick from, and forgets the files they came from.
+     */
+    private void clearOscillabstractFiles()
+    {
+        oscState.clearLoadedFrames();
+        settings.getOscillabstractFiles().clear();
+        markSettingsChanged();
+        log("All Oscillabstract frames cleared.");
+    }
+
+    /**
      * An ILDA file or a folder with ILDA files was dropped on the Oscillabstract workspace: its frames become available
      * to Oscisources, and the files are remembered in the settings.
      */
@@ -619,21 +681,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         Arrays.sort(files); // listFiles() has no defined order, but the order of the frames matters
         for (File file : files)
         {
-            if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".ild"))
-            {
-                continue;
-            }
-            String path = file.getAbsolutePath();
-            if (settings.getOscillabstractFiles().contains(path))
-            {
-                log("Already loaded: " + path);
-                continue;
-            }
-            if (loadOscillabstractFile(file))
-            {
-                settings.getOscillabstractFiles().add(path);
-                markSettingsChanged();
-            }
+            addOscillabstractFile(file);
         }
     }
 
