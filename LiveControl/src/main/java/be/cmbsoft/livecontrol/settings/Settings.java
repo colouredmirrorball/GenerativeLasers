@@ -7,6 +7,7 @@ import java.util.Map;
 
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.laseroutput.Bounds;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 
@@ -16,11 +17,26 @@ public class Settings
     // settings files from before slots existed: then the configured outputs fill the slots in order.
     private List<String> outputSlots;
 
+    // targetLatency: briefly a setting, now the latency adjusts itself. Ignored so files that have it still load.
+    @JsonIgnoreProperties({"targetLatency"})
     public static class EtherdreamOutputSettings extends OutputSettings
     {
         private String alias;
         private Bounds bounds;
         private float   intensity;
+        public static final int DEFAULT_PPS = 30000;
+        // Settings files from before this existed get the default
+        private int pps = DEFAULT_PPS;
+
+        public int getPps()
+        {
+            return pps;
+        }
+
+        public void setPps(int pps)
+        {
+            this.pps = pps;
+        }
 
         public String getAlias()
         {

@@ -1,5 +1,7 @@
 package be.cmbsoft.livecontrol.ui;
 
+import java.util.function.Consumer;
+
 import be.cmbsoft.laseroutput.Bounds;
 import be.cmbsoft.laseroutput.LaserOutput;
 import be.cmbsoft.laseroutput.OutputOption;
@@ -29,13 +31,21 @@ public class OutputConfigurationPanel
     private static final int INTENSITY_Y   = OutputAssignmentUI.TOP;
     private static final int SLIDER_HEIGHT = 32;
     private static final int SLIDER_WIDTH  = 360;
-    private static final int INVERT_Y      = INTENSITY_Y + SLIDER_HEIGHT + 20;
+    private static final int ROW_HEIGHT       = 24;
+    private static final int ROW_STEP         = ROW_HEIGHT + 8;
+    private static final int LATENCY_Y        = SCAN_RATE_Y + ROW_STEP;
+    private static final int INVERT_Y         = LATENCY_Y + ROW_HEIGHT + 20;
+    private static final int PLACEMENT_STEP   = ROW_STEP;
+    // Etherdream only: scan rate, and how far the stream runs ahead of the laser
+    private static final int SCAN_RATE_Y      = INTENSITY_Y + SLIDER_HEIGHT + 20;
+    private static final int MIN_PPS          = 1000;
+    private static final int MAX_PPS          = 100000;
     private static final int TOGGLE_WIDTH  = 140;
     private static final int TOGGLE_HEIGHT = 40;
     private static final int SAFETY_Y   = INVERT_Y + TOGGLE_HEIGHT + 20;
     private static final int PLACEMENT_Y      = SAFETY_Y + TOGGLE_HEIGHT + 20;
-    private static final int PLACEMENT_HEIGHT = 24;
-    private static final int PLACEMENT_STEP   = PLACEMENT_HEIGHT + 8;
+    private static final int PPS_STEP         = 500;
+    private static final int PLACEMENT_HEIGHT = ROW_HEIGHT;
     private static final int GEOMETRY_Y       = PLACEMENT_Y + 4 * PLACEMENT_STEP + 22;
     private static final int LINK_X           = X + LABEL_WIDTH + SLIDER_WIDTH + 90;
     private static final int LINK_WIDTH       = 70;
@@ -60,6 +70,7 @@ public class OutputConfigurationPanel
     private final OutputManager      outputManager;
     private final OutputAssignmentUI assignmentUI;
     private final GuiSlider          intensitySlider;
+    private final GuiSlider scanRateSlider;
     private final GuiToggle invertXToggle;
     private final GuiToggle invertYToggle;
     private final GuiToggle blankDotsToggle;
@@ -103,6 +114,11 @@ public class OutputConfigurationPanel
                              .setGroupIndex(groupIndex);
         intensitySlider.setTitle(null);
 
+        scanRateSlider = etherdreamSlider(gui, MIN_PPS, MAX_PPS, SCAN_RATE_Y,
+            "Scan rate in points per second. Higher draws more points per frame, but must stay within what the "
+                + "scanners can do", value -> outputManager.setPps(assignmentUI.getSelectedOutput(),
+                Math.round(value / PPS_STEP) * PPS_STEP), groupIndex);
+
         invertXToggle = optionToggle(gui, "Invert X", OutputOption.INVERT_X, 0, INVERT_Y, groupIndex);
         invertYToggle = optionToggle(gui, "Invert Y", OutputOption.INVERT_Y, 1, INVERT_Y, groupIndex);
         blankDotsToggle = optionToggle(gui, "Blank dots", OutputOption.BLANK_STATIC_DOTS, 0, SAFETY_Y, groupIndex);
@@ -138,6 +154,39 @@ public class OutputConfigurationPanel
            .setInfoText("Put the corners of the geometric correction back in the corners of the frame")
            .addVisibility(ignored -> selectedOutput() != null)
            .setGroupIndex(groupIndex);
+    }
+
+    /**
+     * A slider for a setting only Etherdream outputs have; it's hidden for other outputs.
+     */
+    private GuiSlider etherdreamSlider(GUI gui, float min, float max, int y, String info, Consumer<Float> change,
+        int groupIndex)
+    {
+        GuiSlider slider = gui.addSlider()
+                              .setBounds(min, max)
+                              .setValueChangedAction(new SliderValueUpdatedAction()
+                              {
+                                  @Override
+                                  public void execute(GuiSlider slider)
+                                  {
+                                      change.accept(slider.getPosition());
+                                  }
+
+                                  @Override
+                                  public void undo(GuiSlider slider)
+                                  {
+                                      // Not on the undo stack
+                                  }
+                              })
+                              .setPosition(X + LABEL_WIDTH, y)
+                              .setSize(SLIDER_WIDTH, ROW_HEIGHT)
+                              .setFillcolour(parent.getUiConfig().getActiveColor())
+                              .setInfoText(info)
+                              .addVisibility(
+                                  ignored -> outputManager.isEtherdream(assignmentUI.getSelectedOutput()))
+                              .setGroupIndex(groupIndex);
+        slider.setTitle(null);
+        return slider;
     }
 
     /**
@@ -243,6 +292,27 @@ public class OutputConfigurationPanel
         parent.text("Intensity", X, INTENSITY_Y + SLIDER_HEIGHT / 2f);
         parent.text(Math.round(outputManager.getIntensity(id) * 100) + " %",
             X + LABEL_WIDTH + SLIDER_WIDTH + 20, INTENSITY_Y + SLIDER_HEIGHT / 2f);
+
+        if (outputManager.isEtherdream(id))
+        {
+            int pps = outputManager.getPps(id);
+            if (!scanRateSlider.isDragging())
+            {
+                scanRateSlider.setPosition(pps);
+            }
+            float scanRateRowY = SCAN_RATE_Y + ROW_HEIGHT / 2f;
+            parent.text("Scan rate", X, scanRateRowY);
+            parent.text(String.format("%.1f kpps", pps / 1000f), X + LABEL_WIDTH + SLIDER_WIDTH + 20, scanRateRowY);
+
+            // Adjusts itself: only shown
+            int   latency     = outputManager.getLatency(id);
+            float latencyRowY = LATENCY_Y + ROW_HEIGHT / 2f;
+            parent.text("Latency", X, latencyRowY);
+            parent.text(latency < 0 ? "not playing" : latency + " ms", X + LABEL_WIDTH, latencyRowY);
+            parent.fill(config.getFontColor(), 150);
+            parent.text("adjusts automatically to the network", X + LABEL_WIDTH + 120, latencyRowY);
+            parent.fill(config.getFontColor());
+        }
 
         // The toggles show the selected output's options; clicking them changes those
         invertXToggle.setState(outputManager.hasOption(id, OutputOption.INVERT_X));
@@ -547,7 +617,7 @@ public class OutputConfigurationPanel
 
     private boolean isAnySliderDragging()
     {
-        if (intensitySlider.isDragging())
+        if (intensitySlider.isDragging() || scanRateSlider.isDragging())
         {
             return true;
         }

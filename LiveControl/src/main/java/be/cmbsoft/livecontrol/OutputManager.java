@@ -139,6 +139,7 @@ public class OutputManager
         {
             laser = new EtherdreamOutput().setAlias(etherdreamSettings.getAlias());
             laser.setIntensity(etherdreamSettings.getIntensity());
+            laser.setPps(etherdreamSettings.getPps());
         }
         else
         {
@@ -432,6 +433,49 @@ public class OutputManager
                 // Nothing to store
             }
         }
+    }
+
+    /**
+     * Whether a configured output is an Etherdream: only those have a scan rate and latency to set here.
+     */
+    public boolean isEtherdream(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output != null && output.getWrappedOutput() instanceof EtherdreamOutput;
+    }
+
+    /**
+     * The scan rate of a configured output, in points per second.
+     */
+    public int getPps(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output == null ? 0 : output.getWrappedOutput().getPps();
+    }
+
+    /**
+     * Changes the scan rate of a configured Etherdream right away, and stores it in the settings.
+     */
+    public void setPps(String id, int pps)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output == null || !(outputSettings.get(id) instanceof Settings.EtherdreamOutputSettings stored))
+        {
+            return;
+        }
+        output.getWrappedOutput().setPps(pps);
+        stored.setPps(pps);
+    }
+
+    /**
+     * How far ahead of the laser the stream to a configured Etherdream runs, in milliseconds, or -1 when it isn't
+     * playing. It adjusts itself to the network and this machine.
+     */
+    public int getLatency(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output != null && output.getWrappedOutput() instanceof EtherdreamOutput etherdream
+            ? etherdream.getLatency() : -1;
     }
 
     public boolean isConfigured(String id)
