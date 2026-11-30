@@ -6,6 +6,7 @@ import be.cmbsoft.laseroutput.OutputOption;
 import be.cmbsoft.livecontrol.LaserOutputWrapper;
 import be.cmbsoft.livecontrol.LiveControl;
 import be.cmbsoft.livecontrol.OutputManager;
+import be.cmbsoft.livecontrol.OutputManager.Placement;
 import cmbsoft.cgui.actions.SliderValueUpdatedAction;
 import cmbsoft.cgui.widgets.GUI;
 import cmbsoft.cgui.widgets.GuiSlider;
@@ -31,7 +32,12 @@ public class OutputConfigurationPanel
     private static final int TOGGLE_WIDTH  = 140;
     private static final int TOGGLE_HEIGHT = 40;
     private static final int SAFETY_Y   = INVERT_Y + TOGGLE_HEIGHT + 20;
-    private static final int GEOMETRY_Y = SAFETY_Y + TOGGLE_HEIGHT + 30;
+    private static final int PLACEMENT_Y      = SAFETY_Y + TOGGLE_HEIGHT + 20;
+    private static final int PLACEMENT_HEIGHT = 24;
+    private static final int PLACEMENT_STEP   = PLACEMENT_HEIGHT + 8;
+    private static final int GEOMETRY_Y       = PLACEMENT_Y + 4 * PLACEMENT_STEP + 22;
+    private static final int LINK_X           = X + LABEL_WIDTH + SLIDER_WIDTH + 90;
+    private static final int LINK_WIDTH       = 70;
     private static final int EDITOR_Y      = GEOMETRY_Y + 34;
     private static final int MIN_EDITOR    = 200;
 
@@ -42,6 +48,11 @@ public class OutputConfigurationPanel
     private final GuiToggle invertXToggle;
     private final GuiToggle invertYToggle;
     private final GuiToggle blankDotsToggle;
+    // Offset X, offset Y, size X and size Y, in the order of OutputManager.Placement
+    private final GuiSlider[] placementSliders = new GuiSlider[Placement.values().length];
+    private final GuiToggle   linkSizesToggle;
+    // Whether the size sliders move together; for the panel, not per output
+    private       boolean     sizesLinked;
 
     public OutputConfigurationPanel(GUI gui, LiveControl parent, OutputManager outputManager,
         OutputAssignmentUI assignmentUI, int groupIndex)
@@ -79,29 +90,91 @@ public class OutputConfigurationPanel
         invertYToggle = optionToggle(gui, "Invert Y", OutputOption.INVERT_Y, 1, INVERT_Y, groupIndex);
         blankDotsToggle = optionToggle(gui, "Blank dots", OutputOption.BLANK_STATIC_DOTS, 0, SAFETY_Y, groupIndex);
         blankDotsToggle.setInfoText("Blank static dots: spots where too much of the frame is lit in one place");
+
+        for (Placement placement : Placement.values())
+        {
+            placementSliders[placement.ordinal()] = placementSlider(gui, placement, groupIndex);
+        }
+
+        // Spans the two size sliders, right of their values
+        linkSizesToggle = gui.addToggle("Link");
+        linkSizesToggle.setEnabledAction(() ->
+                       {
+                           sizesLinked = true;
+                           // Uniform from here on: Y follows X
+                           changePlacement(Placement.SIZE_X,
+                               outputManager.getPlacement(assignmentUI.getSelectedOutput(), Placement.SIZE_X));
+                       })
+                       .setDisabledAction(() -> sizesLinked = false)
+                       .setPosition(LINK_X, PLACEMENT_Y + 2 * PLACEMENT_STEP)
+                       .setSize(LINK_WIDTH, 2 * PLACEMENT_STEP - (PLACEMENT_STEP - PLACEMENT_HEIGHT))
+                       .setFontSize(16)
+                       .setInfoText("Link the X and Y size, to scale uniformly")
+                       .addVisibility(ignored -> selectedOutput() != null)
+                       .setGroupIndex(groupIndex);
     }
 
     /**
-     * A toggle that switches an option of the selected output on and off.
+     * A slider that changes one part of the placement of the selected output's image inside its bounds.
      */
-    private GuiToggle optionToggle(GUI gui, String title, OutputOption option, int index, int y, int groupIndex)
+    private GuiSlider placementSlider(GUI gui, Placement placement, int groupIndex)
     {
-        GuiToggle toggle = gui.addToggle(title);
-        toggle.setEnabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, true))
-              .setDisabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, false))
-              .setPosition(X + LABEL_WIDTH + index * (TOGGLE_WIDTH + 20), y)
-              .setSize(TOGGLE_WIDTH, TOGGLE_HEIGHT)
-              .setFontSize(18)
-              .setInfoText(title)
-              .addVisibility(ignored -> selectedOutput() != null)
-              .setGroupIndex(groupIndex);
-        // The setters above return GuiButton, so the toggle itself is returned separately
-        return toggle;
+        boolean offset = placement == Placement.OFFSET_X || placement == Placement.OFFSET_Y;
+        GuiSlider slider = gui.addSlider()
+                              .setBounds(offset ? -1 : 0, 1)
+                              .setValueChangedAction(new SliderValueUpdatedAction()
+                              {
+                                  @Override
+                                  public void execute(GuiSlider slider)
+                                  {
+                                      changePlacement(placement, slider.getPosition());
+                                  }
+
+                                  @Override
+                                  public void undo(GuiSlider slider)
+                                  {
+                                      // Not on the undo stack
+                                  }
+                              })
+                              .setPosition(X + LABEL_WIDTH, PLACEMENT_Y + placement.ordinal() * PLACEMENT_STEP)
+                              .setSize(SLIDER_WIDTH, PLACEMENT_HEIGHT)
+                              .setFillcolour(parent.getUiConfig().getActiveColor())
+                              .setInfoText(offset
+                                  ? "Shifts the image inside the geometric correction"
+                                  : "Scales the image inside the geometric correction, around its centre")
+                              .addVisibility(ignored -> selectedOutput() != null)
+                              .setGroupIndex(groupIndex);
+        slider.setTitle(null);
+        return slider;
     }
 
-    private LaserOutputWrapper selectedOutput()
+    /**
+     * Changes one part of the placement from its slider. With linked sizes, a size changes the other size too. The
+     * output keeps its image inside the bounds by limiting the offsets, so afterwards every slider is put back on
+     * the value the output actually took: a slider can't be dragged past the edge of the bounds.
+     */
+    private void changePlacement(Placement placement, float value)
     {
-        return outputManager.getOutput(assignmentUI.getSelectedOutput());
+        String id = assignmentUI.getSelectedOutput();
+        if (sizesLinked && (placement == Placement.SIZE_X || placement == Placement.SIZE_Y))
+        {
+            outputManager.setSize(id, value, value);
+        }
+        else
+        {
+            outputManager.setPlacement(id, placement, value);
+        }
+        for (Placement each : Placement.values())
+        {
+            GuiSlider slider = placementSliders[each.ordinal()];
+            float     actual = outputManager.getPlacement(id, each);
+            if (slider != null && slider.getPosition() != actual)
+            {
+                slider.setPosition(actual);
+                // Ends any easing towards a value past the edge, which would otherwise keep pushing against it
+                slider.reachValue(actual);
+            }
+        }
     }
 
     public void draw()
@@ -158,6 +231,20 @@ public class OutputConfigurationPanel
         }
         parent.fill(config.getFontColor());
 
+        // Offset and size of the image inside the bounds; the sliders follow the output unless they're changing it
+        for (Placement placement : Placement.values())
+        {
+            GuiSlider slider = placementSliders[placement.ordinal()];
+            float     value  = outputManager.getPlacement(id, placement);
+            if (!slider.isDragging())
+            {
+                slider.setPosition(value);
+            }
+            float rowY = PLACEMENT_Y + placement.ordinal() * PLACEMENT_STEP + PLACEMENT_HEIGHT / 2f;
+            parent.text(placementLabel(placement), X, rowY);
+            parent.text(Math.round(value * 100) + " %", X + LABEL_WIDTH + SLIDER_WIDTH + 20, rowY);
+        }
+
         parent.textAlign(PConstants.LEFT, PConstants.TOP);
         parent.text("Geometric correction", X, GEOMETRY_Y);
         if (!outputManager.appliesCorrections(id))
@@ -172,6 +259,40 @@ public class OutputConfigurationPanel
         drawBoundsEditor(wrapper.getWrappedOutput(), X, EDITOR_Y, size, size);
     }
 
+    private static String placementLabel(Placement placement)
+    {
+        return switch (placement)
+        {
+            case OFFSET_X -> "Offset X";
+            case OFFSET_Y -> "Offset Y";
+            case SIZE_X -> "Size X";
+            case SIZE_Y -> "Size Y";
+        };
+    }
+
+    /**
+     * A toggle that switches an option of the selected output on and off.
+     */
+    private GuiToggle optionToggle(GUI gui, String title, OutputOption option, int index, int y, int groupIndex)
+    {
+        GuiToggle toggle = gui.addToggle(title);
+        toggle.setEnabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, true))
+              .setDisabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, false))
+              .setPosition(X + LABEL_WIDTH + index * (TOGGLE_WIDTH + 20), y)
+              .setSize(TOGGLE_WIDTH, TOGGLE_HEIGHT)
+              .setFontSize(18)
+              .setInfoText(title)
+              .addVisibility(ignored -> selectedOutput() != null)
+              .setGroupIndex(groupIndex);
+        // The setters above return GuiButton, so the toggle itself is returned separately
+        return toggle;
+    }
+
+    private LaserOutputWrapper selectedOutput()
+    {
+        return outputManager.getOutput(assignmentUI.getSelectedOutput());
+    }
+
     /**
      * The quadrilateral an output projects in. Pressing the mouse in one of the quarters of the editor moves that
      * corner.
@@ -179,7 +300,7 @@ public class OutputConfigurationPanel
     private void drawBoundsEditor(LaserOutput output, int x, int y, int w, int h)
     {
         Bounds bounds = output.getBounds();
-        if (parent.mousePressed && !assignmentUI.isDragging() && !intensitySlider.isDragging()
+        if (parent.mousePressed && !assignmentUI.isDragging() && !isAnySliderDragging()
             && parent.isMouseOver(x, y, x + w, y + h))
         {
             PVector mouse = new PVector(LiveControl.map(parent.mouseX, x, x + w, -1, 1),
@@ -213,6 +334,19 @@ public class OutputConfigurationPanel
         vertex(bounds.getUpperRight(), x, y, w, h);
         vertex(bounds.getLowerRight(), x, y, w, h);
         parent.endShape();
+
+        // The area the image ends up in, after its offset and size. Mapped positions have Y up, the editor Y down.
+        parent.noFill();
+        parent.stroke(255, 200, 0);
+        parent.strokeWeight(2);
+        parent.beginShape();
+        for (float[] corner : new float[][]{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+        {
+            PVector mapped = output.mapPosition(corner[0], corner[1]);
+            vertex(new PVector(mapped.x, -mapped.y), x, y, w, h);
+        }
+        parent.endShape(PConstants.CLOSE);
+
         parent.noFill();
         parent.stroke(parent.getUiConfig().getForegroundColor());
         parent.strokeWeight(1);
@@ -222,6 +356,22 @@ public class OutputConfigurationPanel
         parent.textFont(parent.getFont(16));
         parent.textAlign(PConstants.LEFT, PConstants.TOP);
         parent.text("Points: " + output.getCurrentFramePointCount(), x, y + h + 8);
+    }
+
+    private boolean isAnySliderDragging()
+    {
+        if (intensitySlider.isDragging())
+        {
+            return true;
+        }
+        for (GuiSlider slider : placementSliders)
+        {
+            if (slider.isDragging())
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void vertex(PVector corner, int x, int y, int w, int h)

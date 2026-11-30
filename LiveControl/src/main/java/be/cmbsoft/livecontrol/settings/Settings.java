@@ -257,6 +257,51 @@ public class Settings
         private boolean invertY;
         // On for settings files from before this option existed
         private boolean blankStaticDots = true;
+        // Image fills the bounds for settings files from before these existed
+        private float offsetX = 0;
+        private float offsetY = 0;
+        private float sizeX   = 1;
+        private float sizeY   = 1;
+
+        public float getOffsetX()
+        {
+            return offsetX;
+        }
+
+        public void setOffsetX(float offsetX)
+        {
+            this.offsetX = offsetX;
+        }
+
+        public float getOffsetY()
+        {
+            return offsetY;
+        }
+
+        public void setOffsetY(float offsetY)
+        {
+            this.offsetY = offsetY;
+        }
+
+        public float getSizeX()
+        {
+            return sizeX;
+        }
+
+        public void setSizeX(float sizeX)
+        {
+            this.sizeX = sizeX;
+        }
+
+        public float getSizeY()
+        {
+            return sizeY;
+        }
+
+        public void setSizeY(float sizeY)
+        {
+            this.sizeY = sizeY;
+        }
 
         public boolean isBlankStaticDots()
         {

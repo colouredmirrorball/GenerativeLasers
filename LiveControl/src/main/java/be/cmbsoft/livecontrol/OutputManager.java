@@ -147,7 +147,87 @@ public class OutputManager
         laser.setOption(OutputOption.INVERT_X, output.isInvertX());
         laser.setOption(OutputOption.INVERT_Y, output.isInvertY());
         laser.setOption(OutputOption.BLANK_STATIC_DOTS, output.isBlankStaticDots());
+        // Size first: the offset is limited to the room the size leaves
+        laser.setSize(output.getSizeX(), output.getSizeY());
+        laser.setOffset(output.getOffsetX(), output.getOffsetY());
         return new LaserOutputWrapper(laser);
+    }
+
+    /**
+     * One part of the placement of a configured output's image inside its bounds: offsets go from -1 to 1, sizes
+     * from 0 to 1.
+     */
+    public float getPlacement(String id, Placement placement)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output == null)
+        {
+            return placement == Placement.SIZE_X || placement == Placement.SIZE_Y ? 1 : 0;
+        }
+        LaserOutput laser = output.getWrappedOutput();
+        return switch (placement)
+        {
+            case OFFSET_X -> laser.getOffsetX();
+            case OFFSET_Y -> laser.getOffsetY();
+            case SIZE_X -> laser.getSizeX();
+            case SIZE_Y -> laser.getSizeY();
+        };
+    }
+
+    /**
+     * Changes one part of the placement of a configured output's image right away, and stores it in the settings.
+     */
+    public void setPlacement(String id, Placement placement, float value)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output == null)
+        {
+            return;
+        }
+        LaserOutput laser = output.getWrappedOutput();
+        switch (placement)
+        {
+            case OFFSET_X -> laser.setOffset(value, laser.getOffsetY());
+            case OFFSET_Y -> laser.setOffset(laser.getOffsetX(), value);
+            case SIZE_X -> laser.setSize(value, laser.getSizeY());
+            case SIZE_Y -> laser.setSize(laser.getSizeX(), value);
+        }
+        storePlacement(id, laser);
+    }
+
+    private void storePlacement(String id, LaserOutput laser)
+    {
+        Settings.OutputSettings stored = outputSettings.get(id);
+        if (stored != null)
+        {
+            stored.setOffsetX(laser.getOffsetX());
+            stored.setOffsetY(laser.getOffsetY());
+            stored.setSizeX(laser.getSizeX());
+            stored.setSizeY(laser.getSizeY());
+        }
+    }
+
+    /**
+     * Changes both sizes of a configured output's image at once (the offsets may shrink to keep it inside the
+     * bounds), and stores them in the settings.
+     */
+    public void setSize(String id, float sizeX, float sizeY)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output == null)
+        {
+            return;
+        }
+        output.getWrappedOutput().setSize(sizeX, sizeY);
+        storePlacement(id, output.getWrappedOutput());
+    }
+
+    /**
+     * The parts of the placement of a configured output's image inside its bounds.
+     */
+    public enum Placement
+    {
+        OFFSET_X, OFFSET_Y, SIZE_X, SIZE_Y
     }
 
     /**
