@@ -262,6 +262,18 @@ public class Settings
         private float offsetY = 0;
         private float sizeX   = 1;
         private float sizeY   = 1;
+        // Whether the size faders move together in the output configuration panel
+        private boolean sizesLinked;
+
+        public boolean isSizesLinked()
+        {
+            return sizesLinked;
+        }
+
+        public void setSizesLinked(boolean sizesLinked)
+        {
+            this.sizesLinked = sizesLinked;
+        }
 
         public float getOffsetX()
         {

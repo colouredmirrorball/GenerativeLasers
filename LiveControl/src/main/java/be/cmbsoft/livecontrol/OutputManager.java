@@ -195,6 +195,34 @@ public class OutputManager
         storePlacement(id, laser);
     }
 
+    /**
+     * Whether the X and Y size of a configured output are linked, so they scale uniformly.
+     */
+    public boolean areSizesLinked(String id)
+    {
+        Settings.OutputSettings stored = outputSettings.get(id);
+        return stored != null && stored.isSizesLinked();
+    }
+
+    /**
+     * Links or unlinks the X and Y size of a configured output, and stores that in the settings. Linking makes the
+     * Y size equal to the X size.
+     */
+    public void setSizesLinked(String id, boolean linked)
+    {
+        Settings.OutputSettings stored = outputSettings.get(id);
+        if (stored == null)
+        {
+            return;
+        }
+        stored.setSizesLinked(linked);
+        if (linked)
+        {
+            float sizeX = getPlacement(id, Placement.SIZE_X);
+            setSize(id, sizeX, sizeX);
+        }
+    }
+
     private void storePlacement(String id, LaserOutput laser)
     {
         Settings.OutputSettings stored = outputSettings.get(id);
@@ -298,6 +326,18 @@ public class OutputManager
             existingBounds.setUpperLeft(new PVector(-1, -1));
         }
         persistBounds(laser, existingBounds);
+    }
+
+    /**
+     * Puts the corners of a configured output's bounds back in the corners of the frame, and stores that.
+     */
+    public void resetBounds(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        if (output != null)
+        {
+            setBounds(null, output.getWrappedOutput());
+        }
     }
 
     private static String etherdreamId(String alias)

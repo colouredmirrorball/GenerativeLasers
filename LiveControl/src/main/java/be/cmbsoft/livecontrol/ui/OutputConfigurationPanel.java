@@ -11,6 +11,7 @@ import cmbsoft.cgui.actions.SliderValueUpdatedAction;
 import cmbsoft.cgui.widgets.GUI;
 import cmbsoft.cgui.widgets.GuiSlider;
 import cmbsoft.cgui.widgets.GuiToggle;
+import processing.core.PApplet;
 import processing.core.PConstants;
 import processing.core.PVector;
 
@@ -40,6 +41,20 @@ public class OutputConfigurationPanel
     private static final int LINK_WIDTH       = 70;
     private static final int EDITOR_Y      = GEOMETRY_Y + 34;
     private static final int MIN_EDITOR    = 200;
+    private static final int   RESET_X      = X + 220;
+    private static final int   RESET_WIDTH  = 80;
+    private static final int   RESET_HEIGHT = 26;
+    // Corner handles: drawn this size, grabbed within this distance of the corner, in pixels
+    private static final int   HANDLE_SIZE  = 14;
+    private static final int   GRAB_RADIUS  = 14;
+    // Smallest turn allowed at every corner (cross product of its edges, in -1..1 units): keeps the shape convex
+    // and stops corners from collapsing onto each other or onto an edge
+    private static final float MIN_TURN     = 0.05f;
+    // Corner indices, clockwise on screen
+    private static final int   UPPER_LEFT   = 0;
+    private static final int   UPPER_RIGHT  = 1;
+    private static final int   LOWER_RIGHT  = 2;
+    private static final int   LOWER_LEFT   = 3;
 
     private final LiveControl        parent;
     private final OutputManager      outputManager;
@@ -51,8 +66,10 @@ public class OutputConfigurationPanel
     // Offset X, offset Y, size X and size Y, in the order of OutputManager.Placement
     private final GuiSlider[] placementSliders = new GuiSlider[Placement.values().length];
     private final GuiToggle   linkSizesToggle;
-    // Whether the size sliders move together; for the panel, not per output
-    private       boolean     sizesLinked;
+    private final PVector grabOffset    = new PVector();
+    // The corner being dragged in the bounds editor, -1 when none, and where in the corner's handle it was grabbed
+    private       int     draggedCorner = -1;
+    private       boolean wasMousePressed;
 
     public OutputConfigurationPanel(GUI gui, LiveControl parent, OutputManager outputManager,
         OutputAssignmentUI assignmentUI, int groupIndex)
@@ -100,18 +117,27 @@ public class OutputConfigurationPanel
         linkSizesToggle = gui.addToggle("Link");
         linkSizesToggle.setEnabledAction(() ->
                        {
-                           sizesLinked = true;
                            // Uniform from here on: Y follows X
-                           changePlacement(Placement.SIZE_X,
-                               outputManager.getPlacement(assignmentUI.getSelectedOutput(), Placement.SIZE_X));
+                           outputManager.setSizesLinked(assignmentUI.getSelectedOutput(), true);
+                           followOutput(assignmentUI.getSelectedOutput());
                        })
-                       .setDisabledAction(() -> sizesLinked = false)
+                       .setDisabledAction(
+                           () -> outputManager.setSizesLinked(assignmentUI.getSelectedOutput(), false))
                        .setPosition(LINK_X, PLACEMENT_Y + 2 * PLACEMENT_STEP)
                        .setSize(LINK_WIDTH, 2 * PLACEMENT_STEP - (PLACEMENT_STEP - PLACEMENT_HEIGHT))
                        .setFontSize(16)
                        .setInfoText("Link the X and Y size, to scale uniformly")
                        .addVisibility(ignored -> selectedOutput() != null)
                        .setGroupIndex(groupIndex);
+
+        gui.addButton("Reset")
+           .setPressAction(() -> outputManager.resetBounds(assignmentUI.getSelectedOutput()))
+           .setPosition(RESET_X, GEOMETRY_Y)
+           .setSize(RESET_WIDTH, RESET_HEIGHT)
+           .setFontSize(16)
+           .setInfoText("Put the corners of the geometric correction back in the corners of the frame")
+           .addVisibility(ignored -> selectedOutput() != null)
+           .setGroupIndex(groupIndex);
     }
 
     /**
@@ -149,21 +175,10 @@ public class OutputConfigurationPanel
     }
 
     /**
-     * Changes one part of the placement from its slider. With linked sizes, a size changes the other size too. The
-     * output keeps its image inside the bounds by limiting the offsets, so afterwards every slider is put back on
-     * the value the output actually took: a slider can't be dragged past the edge of the bounds.
+     * Puts every placement slider on the value the output has.
      */
-    private void changePlacement(Placement placement, float value)
+    private void followOutput(String id)
     {
-        String id = assignmentUI.getSelectedOutput();
-        if (sizesLinked && (placement == Placement.SIZE_X || placement == Placement.SIZE_Y))
-        {
-            outputManager.setSize(id, value, value);
-        }
-        else
-        {
-            outputManager.setPlacement(id, placement, value);
-        }
         for (Placement each : Placement.values())
         {
             GuiSlider slider = placementSliders[each.ordinal()];
@@ -175,6 +190,25 @@ public class OutputConfigurationPanel
                 slider.reachValue(actual);
             }
         }
+    }
+
+    /**
+     * Changes one part of the placement from its slider. With linked sizes, a size changes the other size too. The
+     * output keeps its image inside the bounds by limiting the offsets, so afterwards every slider is put back on
+     * the value the output actually took: a slider can't be dragged past the edge of the bounds.
+     */
+    private void changePlacement(Placement placement, float value)
+    {
+        String id = assignmentUI.getSelectedOutput();
+        if (outputManager.areSizesLinked(id) && (placement == Placement.SIZE_X || placement == Placement.SIZE_Y))
+        {
+            outputManager.setSize(id, value, value);
+        }
+        else
+        {
+            outputManager.setPlacement(id, placement, value);
+        }
+        followOutput(id);
     }
 
     public void draw()
@@ -192,6 +226,7 @@ public class OutputConfigurationPanel
             parent.textFont(parent.getFont(18));
             parent.text("Switch on \"Configure\" on an output to change its settings here.", X, INTENSITY_Y,
                 Math.max(MIN_EDITOR, parent.width - X - 20), 100);
+            draggedCorner = -1;
             return;
         }
         int    slot  = outputManager.getSlotOf(id);
@@ -231,6 +266,8 @@ public class OutputConfigurationPanel
         }
         parent.fill(config.getFontColor());
 
+        linkSizesToggle.setState(outputManager.areSizesLinked(id));
+
         // Offset and size of the image inside the bounds; the sliders follow the output unless they're changing it
         for (Placement placement : Placement.values())
         {
@@ -251,7 +288,7 @@ public class OutputConfigurationPanel
         {
             parent.fill(255, 180, 0);
             parent.text("LSX outputs don't apply intensity, inversion, dot blanking or geometric correction yet.",
-                X + 220,
+                RESET_X + RESET_WIDTH + 20,
                 GEOMETRY_Y);
             parent.fill(config.getFontColor());
         }
@@ -294,45 +331,51 @@ public class OutputConfigurationPanel
     }
 
     /**
-     * The quadrilateral an output projects in. Pressing the mouse in one of the quarters of the editor moves that
-     * corner.
+     * The quadrilateral an output projects in. Its corners have handles that can be dragged anywhere in the frame,
+     * as long as the shape stays convex.
      */
     private void drawBoundsEditor(LaserOutput output, int x, int y, int w, int h)
     {
-        Bounds bounds = output.getBounds();
-        if (parent.mousePressed && !assignmentUI.isDragging() && !isAnySliderDragging()
-            && parent.isMouseOver(x, y, x + w, y + h))
+        Bounds    bounds  = output.getBounds();
+        PVector[] corners = corners(bounds);
+        PVector mouse = new PVector(LiveControl.map(parent.mouseX, x, x + w, -1, 1),
+            LiveControl.map(parent.mouseY, y, y + h, -1, 1));
+        int hovered = cornerAt(corners, x, y, w, h);
+
+        boolean pressed = parent.mousePressed;
+        if (!pressed)
         {
-            PVector mouse = new PVector(LiveControl.map(parent.mouseX, x, x + w, -1, 1),
-                LiveControl.map(parent.mouseY, y, y + h, -1, 1));
-            boolean left  = parent.mouseX < x + w / 2;
-            boolean upper = parent.mouseY < y + h / 2;
-            if (left && upper)
-            {
-                bounds.setUpperLeft(mouse);
-            }
-            else if (left)
-            {
-                bounds.setLowerLeft(mouse);
-            }
-            else if (upper)
-            {
-                bounds.setUpperRight(mouse);
-            }
-            else
-            {
-                bounds.setLowerRight(mouse);
-            }
-            outputManager.persistBounds(output, bounds);
+            draggedCorner = -1;
         }
+        else if (!wasMousePressed && hovered >= 0 && !assignmentUI.isDragging() && !isAnySliderDragging())
+        {
+            // Grabbed where the mouse is on the handle, so the corner doesn't jump to the mouse
+            draggedCorner = hovered;
+            grabOffset.set(corners[hovered].x - mouse.x, corners[hovered].y - mouse.y);
+        }
+        wasMousePressed = pressed;
+
+        if (draggedCorner >= 0)
+        {
+            PVector target = new PVector(LiveControl.constrain(mouse.x + grabOffset.x, -1, 1),
+                LiveControl.constrain(mouse.y + grabOffset.y, -1, 1));
+            PVector moved = furthestValid(corners, draggedCorner, target);
+            if (!moved.equals(corners[draggedCorner]))
+            {
+                corners[draggedCorner] = moved;
+                setCorner(bounds, draggedCorner, moved);
+                outputManager.persistBounds(output, bounds);
+            }
+        }
+
         parent.stroke(255, 0, 0);
         parent.strokeWeight(3);
         parent.fill(150, 50, 50);
         parent.beginShape(PConstants.QUADS);
-        vertex(bounds.getLowerLeft(), x, y, w, h);
-        vertex(bounds.getUpperLeft(), x, y, w, h);
-        vertex(bounds.getUpperRight(), x, y, w, h);
-        vertex(bounds.getLowerRight(), x, y, w, h);
+        vertex(corners[LOWER_LEFT], x, y, w, h);
+        vertex(corners[UPPER_LEFT], x, y, w, h);
+        vertex(corners[UPPER_RIGHT], x, y, w, h);
+        vertex(corners[LOWER_RIGHT], x, y, w, h);
         parent.endShape();
 
         // The area the image ends up in, after its offset and size. Mapped positions have Y up, the editor Y down.
@@ -352,10 +395,154 @@ public class OutputConfigurationPanel
         parent.strokeWeight(1);
         parent.rect(x, y, w, h);
 
+        drawHandles(corners, hovered, x, y, w, h);
+
         parent.fill(parent.getUiConfig().getFontColor());
         parent.textFont(parent.getFont(16));
         parent.textAlign(PConstants.LEFT, PConstants.TOP);
         parent.text("Points: " + output.getCurrentFramePointCount(), x, y + h + 8);
+    }
+
+    /**
+     * The corners of the bounds, clockwise on screen from the upper left, in editor coordinates (-1 to 1, Y down).
+     * Copies, so they can be changed without changing the bounds.
+     */
+    private static PVector[] corners(Bounds bounds)
+    {
+        return new PVector[]{corner(bounds.getUpperLeft(), -1, -1), corner(bounds.getUpperRight(), 1, -1),
+            corner(bounds.getLowerRight(), 1, 1), corner(bounds.getLowerLeft(), -1, 1)};
+    }
+
+    /**
+     * The corner whose handle is under the mouse (the closest one when handles overlap), or -1.
+     */
+    private int cornerAt(PVector[] corners, int x, int y, int w, int h)
+    {
+        int   closest  = -1;
+        float distance = GRAB_RADIUS;
+        for (int i = 0; i < corners.length; i++)
+        {
+            float d = PApplet.dist(parent.mouseX, parent.mouseY, LiveControl.map(corners[i].x, -1, 1, x, x + w),
+                LiveControl.map(corners[i].y, -1, 1, y, y + h));
+            if (d <= distance)
+            {
+                closest = i;
+                distance = d;
+            }
+        }
+        return closest;
+    }
+
+    /**
+     * How far a corner can go towards the target while the shape stays convex. When the target itself isn't
+     * allowed, the corner stops at the edge of what is, and slides along it on whichever axis still has room, so it
+     * keeps following the mouse as well as it can.
+     */
+    private static PVector furthestValid(PVector[] corners, int corner, PVector target)
+    {
+        PVector from = corners[corner];
+        if (!isConvex(corners))
+        {
+            // Bounds that were already invalid (e.g. from an older version) mustn't lock the corner in place
+            return target.copy();
+        }
+        PVector reached = furthestAlong(corners, corner, from, target);
+        // Slide: from where it stopped, try to get the rest of the way on each axis separately
+        reached = furthestAlong(corners, corner, reached, new PVector(target.x, reached.y));
+        reached = furthestAlong(corners, corner, reached, new PVector(reached.x, target.y));
+        return reached;
+    }
+
+    private static void setCorner(Bounds bounds, int corner, PVector position)
+    {
+        PVector copy = position.copy();
+        switch (corner)
+        {
+            case UPPER_LEFT -> bounds.setUpperLeft(copy);
+            case UPPER_RIGHT -> bounds.setUpperRight(copy);
+            case LOWER_RIGHT -> bounds.setLowerRight(copy);
+            case LOWER_LEFT -> bounds.setLowerLeft(copy);
+            default -> throw new IllegalArgumentException("No corner " + corner);
+        }
+    }
+
+    /**
+     * A square on every corner, to show it can be dragged. The one being dragged, or else the one under the mouse,
+     * is bigger and in the active colour.
+     */
+    private void drawHandles(PVector[] corners, int hovered, int x, int y, int w, int h)
+    {
+        parent.rectMode(PConstants.CENTER);
+        parent.strokeWeight(2);
+        parent.stroke(255);
+        for (int i = 0; i < corners.length; i++)
+        {
+            boolean active = i == draggedCorner || (draggedCorner < 0 && i == hovered);
+            int     size   = active ? HANDLE_SIZE + 4 : HANDLE_SIZE;
+            parent.fill(active ? parent.getUiConfig().getActiveColor() : parent.color(60));
+            parent.rect(LiveControl.map(corners[i].x, -1, 1, x, x + w),
+                LiveControl.map(corners[i].y, -1, 1, y, y + h), size, size);
+        }
+        parent.rectMode(PConstants.CORNER);
+    }
+
+    /**
+     * A copy of a corner, or the frame's corner when it was never set (Bounds uses those then too).
+     */
+    private static PVector corner(PVector corner, float defaultX, float defaultY)
+    {
+        return corner == null ? new PVector(defaultX, defaultY) : corner.copy();
+    }
+
+    /**
+     * Whether the corners, clockwise on screen, make a convex shape that turns the same way as the frame at every
+     * corner. With four corners that also rules out shapes that cross themselves, and mirrored shapes.
+     */
+    private static boolean isConvex(PVector[] corners)
+    {
+        for (int i = 0; i < corners.length; i++)
+        {
+            PVector previous = corners[(i + corners.length - 1) % corners.length];
+            PVector current  = corners[i];
+            PVector next     = corners[(i + 1) % corners.length];
+            float turn = (current.x - previous.x) * (next.y - current.y)
+                - (current.y - previous.y) * (next.x - current.x);
+            if (turn < MIN_TURN)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The furthest point on the straight line from {@code from} (which must be valid) to {@code to} that keeps the
+     * shape convex.
+     */
+    private static PVector furthestAlong(PVector[] corners, int corner, PVector from, PVector to)
+    {
+        PVector[] candidate = corners.clone();
+        candidate[corner] = to;
+        if (isConvex(candidate))
+        {
+            return to.copy();
+        }
+        float valid   = 0;
+        float invalid = 1;
+        for (int i = 0; i < 16; i++)
+        {
+            float t = (valid + invalid) / 2;
+            candidate[corner] = PVector.lerp(from, to, t);
+            if (isConvex(candidate))
+            {
+                valid = t;
+            }
+            else
+            {
+                invalid = t;
+            }
+        }
+        return PVector.lerp(from, to, valid);
     }
 
     private boolean isAnySliderDragging()
