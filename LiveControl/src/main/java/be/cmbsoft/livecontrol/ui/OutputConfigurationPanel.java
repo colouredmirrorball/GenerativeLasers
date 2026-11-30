@@ -33,11 +33,11 @@ public class OutputConfigurationPanel
     private static final int SLIDER_WIDTH  = 360;
     private static final int ROW_HEIGHT       = 24;
     private static final int ROW_STEP         = ROW_HEIGHT + 8;
+    // Etherdream only: scan rate, and how far the stream runs ahead of the laser
+    private static final int SCAN_RATE_Y = INTENSITY_Y + SLIDER_HEIGHT + 20;
     private static final int LATENCY_Y        = SCAN_RATE_Y + ROW_STEP;
     private static final int INVERT_Y         = LATENCY_Y + ROW_HEIGHT + 20;
     private static final int PLACEMENT_STEP   = ROW_STEP;
-    // Etherdream only: scan rate, and how far the stream runs ahead of the laser
-    private static final int SCAN_RATE_Y      = INTENSITY_Y + SLIDER_HEIGHT + 20;
     private static final int MIN_PPS          = 1000;
     private static final int MAX_PPS          = 100000;
     private static final int TOGGLE_WIDTH  = 140;
