@@ -7,6 +7,7 @@ import java.util.Map;
 
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.laseroutput.Bounds;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 
 public class Settings
@@ -53,63 +54,20 @@ public class Settings
 
     }
 
-    @JsonSubTypes({@JsonSubTypes.Type(value = EtherdreamOutputSettings.class, name = "Etherdream"),
-        @JsonSubTypes.Type(value = LsxOutputSettings.class, name = "LSX")})
-    public static class OutputSettings
-    {
-        String host;
-        int    port;
-        private boolean invertX;
-        private boolean invertY;
-
-        public boolean isInvertX()
-        {
-            return invertX;
-        }
-
-        public void setInvertX(boolean invertX)
-        {
-            this.invertX = invertX;
-        }
-
-        public boolean isInvertY()
-        {
-            return invertY;
-        }
-
-        public void setInvertY(boolean invertY)
-        {
-            this.invertY = invertY;
-        }
-
-        public String getHost()
-        {
-            return host;
-        }
-
-        public void setHost(String host)
-        {
-            this.host = host;
-        }
-
-        public int getPort()
-        {
-            return port;
-        }
-
-        public void setPort(int port)
-        {
-            this.port = port;
-        }
-
-    }
+    // Only in old settings: the ILDA files dropped on the Oscillabstract tab, in the order they were loaded, which old
+    // Oscisources referred to by index. Read to convert those (see LiveControl.convertLegacyOscillabstractFiles()),
+    // never written: Oscisources save their own files now.
+    private List<String> oscillabstractFiles = new ArrayList<>();
 
     private final List<LsxOutputSettings>        lsxOutputs        = new ArrayList<>();
     private final List<EtherdreamOutputSettings> etherdreamOutputs = new ArrayList<>();
     private final Map<ChannelAndNote, String>    midiMap           = new HashMap<>();
-    // ILDA files dropped on the Oscillabstract tab, in the order they were loaded. Oscisources refer to their frames
-    // by index, so the order matters.
-    private final List<String> oscillabstractFiles = new ArrayList<>();
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public List<String> getOscillabstractFiles()
+    {
+        return oscillabstractFiles;
+    }
     // The folder last picked for an ILDA folder source, so the folder chooser starts there next time
     private String lastIldaFolder;
     private       List<SourceSettings>           sources;
@@ -282,9 +240,74 @@ public class Settings
         return midiMap;
     }
 
-    public List<String> getOscillabstractFiles()
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public void setOscillabstractFiles(List<String> oscillabstractFiles)
     {
-        return oscillabstractFiles;
+        this.oscillabstractFiles = oscillabstractFiles == null ? new ArrayList<>() : new ArrayList<>(
+            oscillabstractFiles);
+    }
+
+    @JsonSubTypes({@JsonSubTypes.Type(value = EtherdreamOutputSettings.class, name = "Etherdream"),
+        @JsonSubTypes.Type(value = LsxOutputSettings.class, name = "LSX")})
+    public static class OutputSettings
+    {
+        String host;
+        int    port;
+        private boolean invertX;
+        private boolean invertY;
+        // On for settings files from before this option existed
+        private boolean blankStaticDots = true;
+
+        public boolean isBlankStaticDots()
+        {
+            return blankStaticDots;
+        }
+
+        public void setBlankStaticDots(boolean blankStaticDots)
+        {
+            this.blankStaticDots = blankStaticDots;
+        }
+
+        public boolean isInvertX()
+        {
+            return invertX;
+        }
+
+        public void setInvertX(boolean invertX)
+        {
+            this.invertX = invertX;
+        }
+
+        public boolean isInvertY()
+        {
+            return invertY;
+        }
+
+        public void setInvertY(boolean invertY)
+        {
+            this.invertY = invertY;
+        }
+
+        public String getHost()
+        {
+            return host;
+        }
+
+        public void setHost(String host)
+        {
+            this.host = host;
+        }
+
+        public int getPort()
+        {
+            return port;
+        }
+
+        public void setPort(int port)
+        {
+            this.port = port;
+        }
+
     }
 
     public String getLastIldaFolder()

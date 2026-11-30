@@ -146,6 +146,7 @@ public class OutputManager
         }
         laser.setOption(OutputOption.INVERT_X, output.isInvertX());
         laser.setOption(OutputOption.INVERT_Y, output.isInvertY());
+        laser.setOption(OutputOption.BLANK_STATIC_DOTS, output.isBlankStaticDots());
         return new LaserOutputWrapper(laser);
     }
 
@@ -176,8 +177,18 @@ public class OutputManager
             {
                 case INVERT_X -> stored.setInvertX(enabled);
                 case INVERT_Y -> stored.setInvertY(enabled);
+                case BLANK_STATIC_DOTS -> stored.setBlankStaticDots(enabled);
             }
         }
+    }
+
+    /**
+     * How many points the static dot protection of a configured output blanked in the frame it sent last.
+     */
+    public int getBlankedDotPointCount(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output == null ? 0 : output.getWrappedOutput().getBlankedDotPointCount();
     }
 
     /**

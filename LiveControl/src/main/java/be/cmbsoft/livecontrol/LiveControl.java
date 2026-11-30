@@ -592,7 +592,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         });
         // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
         oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
-        loadOscillabstractFiles();
         // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
         // user
         oscillabstract = new Oscillabstract();
@@ -629,42 +628,17 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     /**
-     * Makes the frames of an ILDA file available to Oscisources and remembers the file in the settings. Files that are
-     * already loaded are skipped.
-     */
-    private void addOscillabstractFile(File file)
-    {
-        if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".ild"))
-        {
-            return;
-        }
-        String path = file.getAbsolutePath();
-        if (settings.getOscillabstractFiles().contains(path))
-        {
-            log("Already loaded: " + path);
-            return;
-        }
-        if (loadOscillabstractFile(file))
-        {
-            settings.getOscillabstractFiles().add(path);
-            markSettingsChanged();
-        }
-    }
-
-    /**
-     * Removes all frames that Oscisources can pick from, and forgets the files they came from.
+     * Removes all frames that Oscisources can pick from. Oscisources keep the frames they already use.
      */
     private void clearOscillabstractFiles()
     {
         oscState.clearLoadedFrames();
-        settings.getOscillabstractFiles().clear();
-        markSettingsChanged();
         log("All Oscillabstract frames cleared.");
     }
 
     /**
      * An ILDA file or a folder with ILDA files was dropped on the Oscillabstract workspace: its frames become available
-     * to Oscisources, and the files are remembered in the settings.
+     * to Oscisources.
      */
     private void handleOscillabstractDrop(DropEvent event)
     {
@@ -683,6 +657,25 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         {
             addOscillabstractFile(file);
         }
+    }
+
+    /**
+     * Makes the frames of an ILDA file available to Oscisources to pick from, for this session. Oscisources save which
+     * files their own frames come from, so the files aren't remembered here. Files that are already loaded are skipped.
+     */
+    private void addOscillabstractFile(File file)
+    {
+        if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".ild"))
+        {
+            return;
+        }
+        String path = file.getAbsolutePath();
+        if (oscState.getLoadedFrames().stream().anyMatch(frame -> path.equals(frame.getSourceFile())))
+        {
+            log("Already loaded: " + path);
+            return;
+        }
+        loadOscillabstractFile(file);
     }
 
     private void drawAbout()
@@ -994,26 +987,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
         refreshWorkspaceButtons();
         return workspace;
-    }
-
-    /**
-     * Loads the ILDA files from the settings as the Oscillabstract loaded frames, in their original order. Files that
-     * are gone are skipped and forgotten.
-     */
-    private void loadOscillabstractFiles()
-    {
-        List<String> paths = settings.getOscillabstractFiles();
-        paths.removeIf(path ->
-        {
-            File file = new File(path);
-            if (!file.isFile())
-            {
-                log("Oscillabstract frame file not found, skipping it: " + path);
-                return true;
-            }
-            loadOscillabstractFile(file);
-            return false;
-        });
     }
 
     /**

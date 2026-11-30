@@ -15,7 +15,8 @@ import processing.core.PVector;
 
 /**
  * The settings of the output that was selected with its "Configure" toggle in the {@link OutputAssignmentUI}, right of
- * the output slots: its intensity, whether it's inverted and its geometric correction. Call {@link #draw()} every
+ * the output slots: its intensity, whether it's inverted, whether it blanks static dots and its geometric correction
+ * . Call {@link #draw()} every
  * frame the tab is shown.
  */
 public class OutputConfigurationPanel
@@ -29,7 +30,8 @@ public class OutputConfigurationPanel
     private static final int INVERT_Y      = INTENSITY_Y + SLIDER_HEIGHT + 20;
     private static final int TOGGLE_WIDTH  = 140;
     private static final int TOGGLE_HEIGHT = 40;
-    private static final int GEOMETRY_Y    = INVERT_Y + TOGGLE_HEIGHT + 30;
+    private static final int SAFETY_Y   = INVERT_Y + TOGGLE_HEIGHT + 20;
+    private static final int GEOMETRY_Y = SAFETY_Y + TOGGLE_HEIGHT + 30;
     private static final int EDITOR_Y      = GEOMETRY_Y + 34;
     private static final int MIN_EDITOR    = 200;
 
@@ -39,6 +41,7 @@ public class OutputConfigurationPanel
     private final GuiSlider          intensitySlider;
     private final GuiToggle invertXToggle;
     private final GuiToggle invertYToggle;
+    private final GuiToggle blankDotsToggle;
 
     public OutputConfigurationPanel(GUI gui, LiveControl parent, OutputManager outputManager,
         OutputAssignmentUI assignmentUI, int groupIndex)
@@ -72,19 +75,21 @@ public class OutputConfigurationPanel
                              .setGroupIndex(groupIndex);
         intensitySlider.setTitle(null);
 
-        invertXToggle = optionToggle(gui, "Invert X", OutputOption.INVERT_X, 0, groupIndex);
-        invertYToggle = optionToggle(gui, "Invert Y", OutputOption.INVERT_Y, 1, groupIndex);
+        invertXToggle = optionToggle(gui, "Invert X", OutputOption.INVERT_X, 0, INVERT_Y, groupIndex);
+        invertYToggle = optionToggle(gui, "Invert Y", OutputOption.INVERT_Y, 1, INVERT_Y, groupIndex);
+        blankDotsToggle = optionToggle(gui, "Blank dots", OutputOption.BLANK_STATIC_DOTS, 0, SAFETY_Y, groupIndex);
+        blankDotsToggle.setInfoText("Blank static dots: spots where too much of the frame is lit in one place");
     }
 
     /**
      * A toggle that switches an option of the selected output on and off.
      */
-    private GuiToggle optionToggle(GUI gui, String title, OutputOption option, int index, int groupIndex)
+    private GuiToggle optionToggle(GUI gui, String title, OutputOption option, int index, int y, int groupIndex)
     {
         GuiToggle toggle = gui.addToggle(title);
         toggle.setEnabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, true))
               .setDisabledAction(() -> outputManager.setOption(assignmentUI.getSelectedOutput(), option, false))
-              .setPosition(X + LABEL_WIDTH + index * (TOGGLE_WIDTH + 20), INVERT_Y)
+              .setPosition(X + LABEL_WIDTH + index * (TOGGLE_WIDTH + 20), y)
               .setSize(TOGGLE_WIDTH, TOGGLE_HEIGHT)
               .setFontSize(18)
               .setInfoText(title)
@@ -136,12 +141,30 @@ public class OutputConfigurationPanel
         invertYToggle.setState(outputManager.hasOption(id, OutputOption.INVERT_Y));
         parent.text("Invert", X, INVERT_Y + TOGGLE_HEIGHT / 2f);
 
+        boolean blankDots = outputManager.hasOption(id, OutputOption.BLANK_STATIC_DOTS);
+        blankDotsToggle.setState(blankDots);
+        parent.text("Safety", X, SAFETY_Y + TOGGLE_HEIGHT / 2f);
+        float statusX = X + LABEL_WIDTH + TOGGLE_WIDTH + 20;
+        if (!blankDots)
+        {
+            parent.fill(255, 180, 0);
+            parent.text("Static dots are not blanked!", statusX, SAFETY_Y + TOGGLE_HEIGHT / 2f);
+        }
+        else if (outputManager.getBlankedDotPointCount(id) > 0)
+        {
+            parent.fill(255, 60, 60);
+            parent.text("Blanking a static dot (" + outputManager.getBlankedDotPointCount(id) + " points)", statusX,
+                SAFETY_Y + TOGGLE_HEIGHT / 2f);
+        }
+        parent.fill(config.getFontColor());
+
         parent.textAlign(PConstants.LEFT, PConstants.TOP);
         parent.text("Geometric correction", X, GEOMETRY_Y);
         if (!outputManager.appliesCorrections(id))
         {
             parent.fill(255, 180, 0);
-            parent.text("LSX outputs don't apply intensity, inversion or geometric correction yet.", X + 220,
+            parent.text("LSX outputs don't apply intensity, inversion, dot blanking or geometric correction yet.",
+                X + 220,
                 GEOMETRY_Y);
             parent.fill(config.getFontColor());
         }
