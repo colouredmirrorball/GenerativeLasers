@@ -22,10 +22,10 @@ public class OptimisationModal extends Modal
 {
     private static final int   LABEL_WIDTH      = 210;
     private static final int   TOGGLE_X         = LABEL_WIDTH;
+    private static final int TOGGLE_WIDTH = 80;
+    private static final int SLIDER_WIDTH = 400;
     private static final int   SLIDER_X         = TOGGLE_X + TOGGLE_WIDTH + 20;
     private static final int   VALUE_X          = SLIDER_X + SLIDER_WIDTH + 20;
-    private static final int   TOGGLE_WIDTH     = 80;
-    private static final int   SLIDER_WIDTH     = 400;
     private static final int   ROW_HEIGHT       = 28;
     private static final int   ROW_STEP         = ROW_HEIGHT + 6;
     private static final int   SECTION_GAP      = 14;
