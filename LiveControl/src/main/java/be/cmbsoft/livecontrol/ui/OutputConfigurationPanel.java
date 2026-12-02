@@ -319,8 +319,6 @@ public class OutputConfigurationPanel
             float latencyRowY = LATENCY_Y + ROW_HEIGHT / 2f;
             parent.text("Latency", X, latencyRowY);
             parent.text(latency < 0 ? "not playing" : latency + " ms", X + LABEL_WIDTH, latencyRowY);
-            parent.fill(config.getFontColor(), 150);
-            parent.text("adjusts automatically to the network", X + LABEL_WIDTH + 120, latencyRowY);
             parent.fill(config.getFontColor());
         }
 
