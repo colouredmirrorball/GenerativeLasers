@@ -9,7 +9,6 @@ import java.util.function.Function;
 
 import be.cmbsoft.ilda.IldaFrame;
 import be.cmbsoft.ilda.IldaPoint;
-import be.cmbsoft.livecontrol.chase.ChaseReceiver;
 import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.EffectType;
 import be.cmbsoft.livecontrol.fx.ProgramState;
@@ -31,7 +30,7 @@ import static processing.core.PConstants.P3D;
  * The amount of rows, effect columns and output columns can be changed while running, see
  * {@link #resize(int, int, int)}.
  */
-public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
+public class Matrix implements MidiReceiver.NoteListener
 {
     public static final int DEFAULT_ROWS    = 8;
     public static final int DEFAULT_EFFECTS = 4;
@@ -55,7 +54,7 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     private static final int HEADER_Y           = TOP + EFFECT_BUTTON_SIZE + EFFECT_BUTTON_GAP; // effect/output headers
     private static final int   HEADER_GAP     = 40;  // header row to first matrix row, room for the point count
     private static final int   BOTTOM_MARGIN  = 20;
-    private static final int   RIGHT_RESERVED = 320; // the chase and flash buttons on the right
+    private static final int RIGHT_RESERVED = 320; // the flash toggle and the recordings panel on the right
     private static final int   ARROW_SIZE     = 20;
 
     public interface MatrixListener
@@ -242,18 +241,6 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         matrix = newMatrix;
         forEachEnabled(newMatrix, (row, column) -> publish(row, column, true));
         log("Matrix resized to " + newRows + " rows, " + newEffects + " effects and " + newOutputs + " outputs");
-    }
-
-    @Override
-    public void deactivate(int x, int y)
-    {
-        disable(x, y);
-    }
-
-    @Override
-    public void activate(int x, int y)
-    {
-        enable(x, y);
     }
 
     private static void forEachEnabled(boolean[][] theMatrix, CellConsumer consumer)
@@ -612,8 +599,8 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     }
 
     /**
-     * Switches a cell on. Coordinates outside the matrix (e.g. a Launchpad pad or chase step beyond its current
-     * size) are ignored.
+     * Switches a cell on. Coordinates outside the matrix (e.g. a Launchpad pad beyond its current size) are
+     * ignored.
      */
     public void enable(int row, int column)
     {

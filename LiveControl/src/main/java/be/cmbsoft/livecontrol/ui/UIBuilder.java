@@ -3,8 +3,6 @@ package be.cmbsoft.livecontrol.ui;
 import be.cmbsoft.livecontrol.LiveControl;
 import be.cmbsoft.livecontrol.Matrix;
 import be.cmbsoft.livecontrol.actions.AddOutput;
-import be.cmbsoft.livecontrol.actions.ChaseDisabledAction;
-import be.cmbsoft.livecontrol.actions.ChaseEnabledAction;
 import be.cmbsoft.livecontrol.actions.FlashDisabledAction;
 import be.cmbsoft.livecontrol.actions.FlashEnabledAction;
 import cmbsoft.cgui.actions.IAction;
@@ -30,7 +28,6 @@ import static cmbsoft.cgui.widgets.PositionType.UPPER_RIGHT_ANCHOR;
 public class UIBuilder
 {
 
-    public static final  int CHASES_AMOUNT             = 8;
     private static final int MODIFY_SOURCE_BUTTON_SIZE = 64;
     private static final int WORKSPACE_ICON_SIZE       = 48;
     private static final int WORKSPACE_TOOLBAR_Y       = 100;
@@ -44,7 +41,7 @@ public class UIBuilder
         Generative Lasers - LiveControl
         
         LiveControl is an open-source tool for real-time manipulation of generative laser\s
-        visuals. It lets you trigger chases, manage outputs, and shape oscillabstract\s
+        visuals. It lets you route sources through effects, manage outputs, and shape oscillabstract\s
         workspaces with performance-focused ergonomics.
         
         Core ideas:
@@ -119,11 +116,6 @@ public class UIBuilder
 
     private static void configurePlayTab(GUI gui, LiveControl parent)
     {
-        for (int index = 0; index < CHASES_AMOUNT; index++)
-        {
-            chaseButton(gui, parent, index);
-        }
-
         // The "modify source" buttons, one per matrix row, are made by LiveControl as rows are added
 
         for (int index = 0; index < Matrix.MAX_EFFECTS; index++)
@@ -139,7 +131,7 @@ public class UIBuilder
                    @Override
                    public PVector updatePosition(GUIContainer parent, int width, int height)
                    {
-                       return new PVector(parent.getWidth() - 300, 800);
+                       return new PVector(parent.getWidth() - RecordingsPanel.X_FROM_RIGHT, 100);
                    }
                }).setSize(256, 64).setInfoText("Toggle flash mode").setFontSize(32).setGroupIndex(DEFAULT.ordinal());
     }
@@ -265,20 +257,6 @@ public class UIBuilder
         linkButton(gui, parent, "Project Repository", 40, REPOSITORY_URL);
         linkButton(gui, parent, "Documentation", 300, REPOSITORY_URL);
         linkButton(gui, parent, "Issue Tracker", 560, REPOSITORY_URL + "/issues");
-    }
-
-    private static void chaseButton(GUI gui, LiveControl parent, int index)
-    {
-        gui.addToggle("Chase " + index).setEnabledAction(() -> parent.doAction(new ChaseEnabledAction(parent, index)))
-           .setDisabledAction(() -> parent.doAction(new ChaseDisabledAction(parent, index))).setPosition(
-               new PositionCalculator()
-               {
-                   @Override
-                   public PVector updatePosition(GUIContainer parent, int width, int height)
-                   {
-                       return new PVector(parent.getWidth() - 300, 100 + 70 * index);
-                   }
-               }).setSize(256, 64).setInfoText("Activate chase").setFontSize(32).setGroupIndex(DEFAULT.ordinal());
     }
 
     public static int settingsRowY(int index)

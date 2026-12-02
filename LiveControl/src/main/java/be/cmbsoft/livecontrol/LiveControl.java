@@ -30,9 +30,9 @@ import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.ildaviewer.oscillabstract.WorkspaceEdit;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
+import be.cmbsoft.livecontrol.actions.RecordingAddedAction;
 import be.cmbsoft.livecontrol.actions.ReplaceEffectAction;
 import be.cmbsoft.livecontrol.actions.ReplaceSourceAction;
-import be.cmbsoft.livecontrol.chase.Chaser;
 import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.EffectConfigurator;
 import be.cmbsoft.livecontrol.fx.EffectConfiguratorContainer;
@@ -42,6 +42,7 @@ import be.cmbsoft.livecontrol.fx.Parameter;
 import be.cmbsoft.livecontrol.fx.TrivialEffect;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
 import be.cmbsoft.livecontrol.settings.ChannelAndNote;
+import be.cmbsoft.livecontrol.settings.MatrixRecording;
 import be.cmbsoft.livecontrol.settings.Settings;
 import be.cmbsoft.livecontrol.settings.SourceSettings;
 import be.cmbsoft.livecontrol.sources.AudioEffectsSourceWrapper;
@@ -55,6 +56,7 @@ import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
 import be.cmbsoft.livecontrol.ui.FileChooser;
 import be.cmbsoft.livecontrol.ui.OutputAssignmentUI;
 import be.cmbsoft.livecontrol.ui.OutputConfigurationPanel;
+import be.cmbsoft.livecontrol.ui.RecordingsPanel;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
 import be.cmbsoft.livecontrol.ui.UIConfig;
@@ -131,7 +133,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // Laser processing
     private final OutputManager outputManager;
     private final Matrix                          matrix;
-    private final Chaser                          chaser;
+    private final MatrixRecorder  matrixRecorder;
+    // One playback toggle per recording, made as recordings are added
+    private       RecordingsPanel recordingsPanel;
     private final Map<String, Parameter>          parameterMap   = new HashMap<>();
     private final MidiDeviceContainer             midiContainer;
     private final ProgramState                    oscState;
@@ -241,7 +245,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             midiContainer.output(x, y, matrix);
         });
         midiContainer.setupMidi(settings, () -> new ControlHandler(this), () -> matrix);
-        chaser = new Chaser(this, matrix);
+        matrixRecorder = new MatrixRecorder(matrix, settings.getMatrixRecordings(), this::markSettingsChanged);
     }
 
     public static void log(String what)
@@ -335,11 +339,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return parameterMap.get(settings.getMidiMap().get(new ChannelAndNote(channel, pitch)));
     }
 
-    public void toggleChase(int chaseIndex)
-    {
-        chaser.toggle(chaseIndex);
-    }
-
     @Override
     public void settings()
     {
@@ -411,15 +410,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    @Override
-    public void mouseWheel(MouseEvent event)
+    private void processLasers()
     {
-        // Zoom the Oscillabstract workspace around the mouse
-        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
-        {
-            updateProgramState();
-            oscillabstract.mouseWheel(oscState, event.getCount());
-        }
+        matrixRecorder.update(millis());
+        matrix.update();
     }
 
     @Override
@@ -536,21 +530,49 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    private void processLasers()
+    /**
+     * Stores what was recorded, plays it back and puts it on the undo stack.
+     */
+    public void stopRecording()
     {
-        chaser.update();
-        matrix.update();
+        int index = matrixRecorder.stopRecording(millis());
+        if (index >= 0)
+        {
+            recordAction(new RecordingAddedAction(this, index));
+            log("Stored recording " + (index + 1));
+        }
+    }
+
+    /**
+     * Deletes a recording, see {@link be.cmbsoft.livecontrol.actions.DeleteRecordingAction}.
+     *
+     * @return the deleted recording, null when there was none at that index
+     */
+    public MatrixRecording removeRecording(int index)
+    {
+        MatrixRecording removed = matrixRecorder.delete(index);
+        log("Deleted recording " + (index + 1));
+        return removed;
+    }
+
+    /**
+     * Puts a deleted recording back, see {@link be.cmbsoft.livecontrol.actions.DeleteRecordingAction}.
+     */
+    public void restoreRecording(int index, MatrixRecording recording)
+    {
+        matrixRecorder.restore(index, recording);
+        log("Restored recording " + (index + 1));
+    }
+
+    public MatrixRecorder getMatrixRecorder()
+    {
+        return matrixRecorder;
     }
 
     private void drawDefault()
     {
         matrix.display(this);
-    }
-
-    private void drawOutputs()
-    {
-        outputAssignmentUI.refresh();
-        outputConfigurationPanel.draw();
+        recordingsPanel.draw();
     }
 
     @Override
@@ -608,6 +630,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
             loadIconShape("previous").orElse(new PShape()));
         tabBar = buildUI(gui, this);
+        recordingsPanel = new RecordingsPanel(this);
         outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
         outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
             UIBuilder.Tab.OUTPUTS.ordinal());
@@ -621,6 +644,27 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         matrix.enable(0, 4);
         sizeOscillabstractPanel();
         hint(ENABLE_DEPTH_TEST);
+    }
+
+    private void drawOutputs()
+    {
+        outputAssignmentUI.refresh();
+        outputConfigurationPanel.draw();
+    }
+
+    @Override
+    public void mouseWheel(MouseEvent event)
+    {
+        if (activeTab == UIBuilder.Tab.DEFAULT && oscModal == null)
+        {
+            recordingsPanel.mouseWheel(event.getCount());
+        }
+        // Zoom the Oscillabstract workspace around the mouse
+        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
+        {
+            updateProgramState();
+            oscillabstract.mouseWheel(oscState, event.getCount());
+        }
     }
 
     /**
@@ -1104,8 +1148,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         settings.setMidiMatrixOutputDevice("MIDIOUT3 (Launchpad Pro)");
         settings.setMidiControlDevice("nanoKONTROL2");
 
-        settings.getMidiMap().put(new ChannelAndNote(0, 7), "Chase speed");
-        settings.getMidiMap().put(new ChannelAndNote(0, 23), "First chase row");
         settings.getMidiMap().put(new ChannelAndNote(1, 12), "waveformHue");
         settings.getMidiMap().put(new ChannelAndNote(0, 0), "Playback speed");
         settings.getMidiMap().put(new ChannelAndNote(0, 32), "Beam one");
@@ -1276,6 +1318,13 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     public void undo()
     {
+        // While recording, undo throws the recording away instead. That isn't on the stack, so there's no redo.
+        if (matrixRecorder.isRecording())
+        {
+            matrixRecorder.cancelRecording();
+            log("Recording cancelled");
+            return;
+        }
         if (actions.isEmpty())
         {
             log("Nothing to undo");
@@ -1553,16 +1602,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public AudioProcessor getAudioProcessor()
     {
         return audioProcessor;
-    }
-
-    public void enableChase(int chaseIndex)
-    {
-        chaser.enable(chaseIndex);
-    }
-
-    public void disableChase(int chaseIndex)
-    {
-        chaser.disable(chaseIndex);
     }
 
     public void setFlash(boolean b)

@@ -126,6 +126,19 @@ public class Settings
         this.matrixEffectWorkspaces = matrixEffectWorkspaces == null ? new ArrayList<>() : matrixEffectWorkspaces;
     }
 
+    // Recorded sequences of matrix states, see MatrixRecorder
+    private List<MatrixRecording> matrixRecordings = new ArrayList<>();
+
+    public List<MatrixRecording> getMatrixRecordings()
+    {
+        return matrixRecordings;
+    }
+
+    public void setMatrixRecordings(List<MatrixRecording> matrixRecordings)
+    {
+        this.matrixRecordings = matrixRecordings == null ? new ArrayList<>() : matrixRecordings;
+    }
+
     public int getMatrixRows()
     {
         return matrixRows;
