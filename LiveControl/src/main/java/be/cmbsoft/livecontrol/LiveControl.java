@@ -22,7 +22,6 @@ import java.util.function.Consumer;
 import org.apache.commons.collections4.queue.CircularFifoQueue;
 import org.jetbrains.annotations.NotNull;
 
-import be.cmbsoft.ilda.OptimisationSettings;
 import be.cmbsoft.ildaviewer.FileWrapper;
 import be.cmbsoft.ildaviewer.IldaFrameWrapper;
 import be.cmbsoft.ildaviewer.ProgramState;
@@ -174,6 +173,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private EffectSelectionDialog effectSelectionDialog;
     // A modal opened by an Oscillabstract element, drawn on top of everything until it's closed
     private Modal oscModal;
+    // Set when a modal closes while the mouse is pressed, until it's released: see isMousePressed()
+    private boolean pressBlockedByModal;
     private boolean suppressNextClick;
     // Saved Oscillabstract workspaces: JSON, in files with their own extension
     private static final String WORKSPACE_EXTENSION        = "osc";
@@ -209,11 +210,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
         settings = settings1;
         removeDuplicateEtherdreamOutputs(settings);
-        OptimisationSettings optimisationSettings = new OptimisationSettings();
-        optimisationSettings.setBlankDwell(true);
-        optimisationSettings.setBlankDwellAmount(2);
-        optimisationSettings.setMaxDistLit(0.1f);
-        optimisationSettings.setMaxDistBlank(2);
         oscState = new ProgramState();
         oscState.setSettings(getDefaultSettings());
         // Defaults only for a fresh start (no settings file, or one that couldn't be read), so they never overwrite
@@ -228,7 +224,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // The outputs themselves are made in setup(), see OutputManager.loadFromSettings()
         outputManager = new OutputManager(settings);
         matrix = new Matrix(settings.getMatrixRows(), settings.getMatrixEffects(), settings.getMatrixOutputs(),
-            outputManager::getSlotOutput, optimisationSettings);
+            outputManager::getSlotOutput);
         storeMatrixSize();
 
         midiContainer = new MidiDeviceContainer();
@@ -704,8 +700,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         oscModal.display(g, oscState, width, height);
         if (!oscModal.isOpen()) {
             oscModal = null;
-            // The modal closes on the press; don't let the click that follows reach whatever is underneath
+            // The modal closes on the press; don't let the click that follows reach whatever is underneath, nor the
+            // press itself, which would otherwise grab a slider under the mouse until the button is released
             suppressNextClick = mousePressed;
+            pressBlockedByModal = mousePressed;
         }
     }
 
@@ -719,6 +717,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void mouseReleased()
     {
         this.mouseReleased = true;
+        pressBlockedByModal = false;
         updateProgramState();
     }
 
@@ -1354,7 +1353,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     @Override
     public boolean isMousePressed()
     {
-        return mousePressed;
+        // A modal gets the mouse on its own: nothing underneath it (sliders, ...) may react to a press
+        return mousePressed && oscModal == null && !pressBlockedByModal;
     }
 
     @Override

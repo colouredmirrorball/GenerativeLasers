@@ -9,8 +9,6 @@ import java.util.function.Function;
 
 import be.cmbsoft.ilda.IldaFrame;
 import be.cmbsoft.ilda.IldaPoint;
-import be.cmbsoft.ilda.OptimisationSettings;
-import be.cmbsoft.ilda.Optimiser;
 import be.cmbsoft.livecontrol.chase.ChaseReceiver;
 import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.EffectType;
@@ -67,14 +65,14 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     }
 
     private final Function<Integer, LaserOutputWrapper> outputProvider;
-    private final Optimiser                             optimiser;
     private final List<MatrixListener>                  listeners     = new ArrayList<>();
     private       boolean                               flashMode     = true;
     // Current layout, see updateLayout()
     private int cellSize = MAX_CELL_SIZE;
     private int padding  = Math.round(MAX_CELL_SIZE * PADDING_RATIO);
 
-    private final IldaFrame emptyDebugFrame;
+    // What outputs get when nothing is patched to them: one blanked point in the centre
+    private final IldaFrame idleFrame;
     // Everything below depends on the size and is replaced as a whole by resize(). MIDI input arrives on another
     // thread, so methods that index into these take a local copy of the reference first.
     private volatile int                   effects;
@@ -88,14 +86,12 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
     /**
      * Creates a matrix with only empty sources; put the real ones in with {@link #setSource(int, SourceWrapper)}.
      */
-    public Matrix(int rows, int effects, int outputs, Function<Integer, LaserOutputWrapper> outputProvider,
-        OptimisationSettings optimisationSettings)
+    public Matrix(int rows, int effects, int outputs, Function<Integer, LaserOutputWrapper> outputProvider)
     {
         this.outputProvider = outputProvider;
-        optimiser = new Optimiser(optimisationSettings);
         IldaPoint ildaPoint = new IldaPoint(0, 0, 0, 1, 1, 1, true);
-        emptyDebugFrame = new IldaFrame();
-        emptyDebugFrame.getPoints().add(ildaPoint);
+        idleFrame = new IldaFrame();
+        idleFrame.getPoints().add(ildaPoint);
 
         rows = clampRows(rows);
         this.effects = clampEffects(effects);
@@ -323,37 +319,31 @@ public class Matrix implements ChaseReceiver, MidiReceiver.NoteListener
         // For all outputs
         for (int outputIndex = theEffects; outputIndex < theEffects + theOutputs; outputIndex++)
         {
-//            List<IldaPoint> frame = null;//emptyDebugFrame.getPoints();
-            List<IldaPoint> frame = emptyDebugFrame.getCopyOnWritePoints();
+            List<IldaPoint> frame = new ArrayList<>();
             for (int sourceIndex = 0; sourceIndex < theSources.length; sourceIndex++)
             {
-
-                if (theMatrix[sourceIndex][outputIndex])
+                List<IldaPoint> processedPoints = theProcessedFrames.get(sourceIndex);
+                if (theMatrix[sourceIndex][outputIndex] && !processedPoints.isEmpty())
                 {
-                    List<IldaPoint> processedPoints = theProcessedFrames.get(sourceIndex);
-                    if (frame == null)
-                    {
-                        frame = processedPoints;
-                    }
-                    else
-                    {
-                        if (!processedPoints.isEmpty())
-                        {
-                            IldaPoint firstPoint = processedPoints.getFirst();
-                            IldaPoint duplicateFirst = new IldaPoint(firstPoint);
-                            duplicateFirst.setBlanked(true);
-                            frame.add(duplicateFirst);
-                            frame.addAll(processedPoints);
-                        }
-                    }
+                    // A blanked point where the source starts, so the jump there from the previous source (or the
+                    // end of the previous frame) is blanked
+                    IldaPoint duplicateFirst = new IldaPoint(processedPoints.getFirst());
+                    duplicateFirst.setBlanked(true);
+                    frame.add(duplicateFirst);
+                    frame.addAll(processedPoints);
                 }
             }
-            if (frame == null)
+            LaserOutputWrapper output = outputProvider.apply(outputIndex - theEffects);
+            if (frame.isEmpty())
             {
-                frame = List.of();
+                // Nothing to show: keep the output going with a single blanked point, there's nothing to optimise
+                output.project(idleFrame.getCopyOnWritePoints());
             }
-            frame = optimiser.optimiseSegment(new CopyOnWriteArrayList<>(frame));
-            outputProvider.apply(outputIndex - theEffects).project(frame);
+            else
+            {
+                // Every output optimises for its own laser. The output reads the frame on its own thread.
+                output.project(new CopyOnWriteArrayList<>(output.optimise(frame)));
+            }
         }
     }
 

@@ -280,6 +280,19 @@ public class Settings
         private float sizeY   = 1;
         // Whether the size faders move together in the output configuration panel
         private boolean sizesLinked;
+        // The output's OptimisationSettings, as written by OptimisationSettings.toJSON(). Null for settings files
+        // from before outputs had their own: they get LaserOutputWrapper.defaultOptimisationSettings().
+        private String optimisation;
+
+        public String getOptimisation()
+        {
+            return optimisation;
+        }
+
+        public void setOptimisation(String optimisation)
+        {
+            this.optimisation = optimisation;
+        }
 
         public boolean isSizesLinked()
         {

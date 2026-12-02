@@ -19,9 +19,8 @@ import processing.core.PVector;
 
 /**
  * The settings of the output that was selected with its "Configure" toggle in the {@link OutputAssignmentUI}, right of
- * the output slots: its intensity, whether it's inverted, whether it blanks static dots and its geometric correction
- * . Call {@link #draw()} every
- * frame the tab is shown.
+ * the output slots: its intensity, whether it's inverted, whether it blanks static dots and its geometric correction.
+ * Its optimisation settings open in an {@link OptimisationModal}. Call {@link #draw()} every frame the tab is shown.
  */
 public class OutputConfigurationPanel
 {
@@ -123,6 +122,17 @@ public class OutputConfigurationPanel
         invertYToggle = optionToggle(gui, "Invert Y", OutputOption.INVERT_Y, 1, INVERT_Y, groupIndex);
         blankDotsToggle = optionToggle(gui, "Blank dots", OutputOption.BLANK_STATIC_DOTS, 0, SAFETY_Y, groupIndex);
         blankDotsToggle.setInfoText("Blank static dots: spots where too much of the frame is lit in one place");
+
+        // Next to the dot blanking: both are about what the laser gets to draw
+        gui.addButton("Optimisation")
+           .setPressAction(() -> parent.showModal(
+               new OptimisationModal(parent, outputManager, assignmentUI.getSelectedOutput())))
+           .setPosition(X + LABEL_WIDTH + TOGGLE_WIDTH + 20, SAFETY_Y)
+           .setSize(TOGGLE_WIDTH, TOGGLE_HEIGHT)
+           .setFontSize(18)
+           .setInfoText("Part ordering, point reduction, interpolation, dwell points and colour shift of this output")
+           .addVisibility(ignored -> selectedOutput() != null)
+           .setGroupIndex(groupIndex);
 
         for (Placement placement : Placement.values())
         {
@@ -322,7 +332,8 @@ public class OutputConfigurationPanel
         boolean blankDots = outputManager.hasOption(id, OutputOption.BLANK_STATIC_DOTS);
         blankDotsToggle.setState(blankDots);
         parent.text("Safety", X, SAFETY_Y + TOGGLE_HEIGHT / 2f);
-        float statusX = X + LABEL_WIDTH + TOGGLE_WIDTH + 20;
+        // Right of the Optimisation button
+        float statusX = X + LABEL_WIDTH + 2 * (TOGGLE_WIDTH + 20);
         if (!blankDots)
         {
             parent.fill(255, 180, 0);
@@ -412,7 +423,8 @@ public class OutputConfigurationPanel
             LiveControl.map(parent.mouseY, y, y + h, -1, 1));
         int hovered = cornerAt(corners, x, y, w, h);
 
-        boolean pressed = parent.mousePressed;
+        // Not parent.mousePressed: that's also true while a modal on top has the mouse
+        boolean pressed = parent.isMousePressed();
         if (!pressed)
         {
             draggedCorner = -1;

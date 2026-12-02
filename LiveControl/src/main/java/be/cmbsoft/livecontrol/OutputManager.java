@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import be.cmbsoft.ilda.IldaPoint;
+import be.cmbsoft.ilda.OptimisationSettings;
 import be.cmbsoft.laseroutput.Bounds;
 import be.cmbsoft.laseroutput.EtherdreamOutput;
 import be.cmbsoft.laseroutput.LaserOutput;
@@ -151,7 +152,48 @@ public class OutputManager
         // Size first: the offset is limited to the room the size leaves
         laser.setSize(output.getSizeX(), output.getSizeY());
         laser.setOffset(output.getOffsetX(), output.getOffsetY());
-        return new LaserOutputWrapper(laser);
+        return new LaserOutputWrapper(laser, loadOptimisationSettings(output));
+    }
+
+    private static OptimisationSettings loadOptimisationSettings(Settings.OutputSettings output)
+    {
+        OptimisationSettings optimisation = LaserOutputWrapper.defaultOptimisationSettings();
+        if (output.getOptimisation() != null)
+        {
+            try
+            {
+                optimisation.fromJSON(output.getOptimisation());
+            }
+            catch (RuntimeException e)
+            {
+                log("Could not read the optimisation settings of an output, using the defaults: " + e.getMessage());
+                optimisation = LaserOutputWrapper.defaultOptimisationSettings();
+            }
+        }
+        return optimisation;
+    }
+
+    /**
+     * The optimisation settings of a configured output, or null for an unknown id. They're live: changes apply from
+     * the next frame on. Call {@link #storeOptimisationSettings(String)} afterwards to keep them in the settings.
+     */
+    public OptimisationSettings getOptimisationSettings(String id)
+    {
+        LaserOutputWrapper output = outputs.get(id);
+        return output == null ? null : output.getOptimisationSettings();
+    }
+
+    /**
+     * Stores the current optimisation settings of a configured output in the settings.
+     */
+    public void storeOptimisationSettings(String id)
+    {
+        LaserOutputWrapper      output = outputs.get(id);
+        Settings.OutputSettings stored = outputSettings.get(id);
+        if (output != null && stored != null)
+        {
+            stored.setOptimisation(output.getOptimisationSettings().toJSON());
+        }
     }
 
     /**
