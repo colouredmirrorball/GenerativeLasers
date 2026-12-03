@@ -655,6 +655,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     @Override
     public void mouseWheel(MouseEvent event)
     {
+        if (oscModal == null)
+        {
+            // Scrolls lists under the mouse, like the workspace list
+            gui.mouseWheel(event.getCount());
+        }
         if (activeTab == UIBuilder.Tab.DEFAULT && oscModal == null)
         {
             recordingsPanel.mouseWheel(event.getCount());

@@ -56,7 +56,7 @@ public class RecordingsPanel
         float   mouseX  = parent.mouseX;
         float   mouseY  = parent.mouseY;
         boolean clicked = parent.isMouseClicked();
-        scrollbar.setViewport(x(), listTop(), WIDTH, listHeight()).setContentHeight(contentHeight(count));
+        scrollbar.setViewport(x(), listTop(), WIDTH, listHeight()).setContentLength(contentHeight(count));
         scrollbar.update();
 
         drawRecordButton(mouseX, mouseY, clicked);
