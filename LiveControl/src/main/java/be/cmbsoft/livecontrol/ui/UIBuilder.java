@@ -65,6 +65,10 @@ public class UIBuilder
     public static final int      SETTINGS_VALUE_X     = SETTINGS_MINUS_X + SETTINGS_BUTTON_SIZE + 50;
     public static final int      SETTINGS_PLUS_X      = SETTINGS_VALUE_X + 50;
     public static final String[] MATRIX_SIZE_LABELS   = {"Sources (rows)", "Effects", "Outputs"};
+    // Audio input, below the matrix size
+    public static final int SETTINGS_AUDIO_TOP          = settingsRowY(MATRIX_SIZE_LABELS.length) + 110;
+    public static final int SETTINGS_AUDIO_BUTTON_Y     = SETTINGS_AUDIO_TOP + 40;
+    public static final int SETTINGS_AUDIO_BUTTON_WIDTH = 200;
 
     /**
      * Builds the UI and returns the tab bar.
@@ -233,6 +237,13 @@ public class UIBuilder
         {
             matrixSizeStepper(gui, parent, index);
         }
+        gui.addButton("Choose audio input").setTitle("Choose...")
+           .setPosition(SETTINGS_LABEL_X, SETTINGS_AUDIO_BUTTON_Y)
+           .setSize(SETTINGS_AUDIO_BUTTON_WIDTH, SETTINGS_BUTTON_SIZE)
+           .setFontSize(28)
+           .setInfoText("Choose the audio input device")
+           .setPressAction(parent::chooseAudioInput)
+           .setGroupIndex(SETTINGS.ordinal());
     }
 
     private static void configureAboutTab(GUI gui, LiveControl parent)

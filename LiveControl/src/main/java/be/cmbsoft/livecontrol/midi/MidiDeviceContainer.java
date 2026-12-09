@@ -6,9 +6,15 @@ import javax.sound.midi.MidiMessage;
 import javax.sound.midi.MidiSystem;
 import javax.sound.midi.MidiUnavailableException;
 import javax.sound.midi.Receiver;
+import javax.sound.midi.Sequencer;
+import javax.sound.midi.Synthesizer;
 import javax.sound.midi.SysexMessage;
 import javax.sound.midi.Transmitter;
-import java.util.Optional;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import be.cmbsoft.livecontrol.settings.Settings;
@@ -16,13 +22,40 @@ import be.cmbsoft.livecontrol.settings.Settings;
 import static be.cmbsoft.livecontrol.LiveControl.error;
 import static be.cmbsoft.livecontrol.LiveControl.log;
 
+/**
+ * The MIDI devices LiveControl talks to, any number of inputs and outputs, chosen by name in the settings (see
+ * {@link Settings#getMidiInputDevices()} and {@link Settings#getMidiOutputDevices()}).
+ * <p>
+ * Every input drives both the matrix (notes) and the controllers (control changes); every output gets the matrix
+ * state (the Launchpad lights). The devices on the system are looked up by {@link #refresh()}, so devices plugged in
+ * later show up and selected devices that were missing get opened.
+ */
 public class MidiDeviceContainer
 {
+    // Found by the last refresh(), by name, in the order the system lists them
+    private final Map<String, MidiDevice.Info> availableInputs  = new LinkedHashMap<>();
+    private final Map<String, MidiDevice.Info> availableOutputs = new LinkedHashMap<>();
+    // Opened devices, by name. Outputs are used from the MIDI thread too (a pad press lights up the pad).
+    private final Map<String, OpenInput>       openInputs       = new ConcurrentHashMap<>();
+    private final Map<String, OpenOutput>      openOutputs      = new ConcurrentHashMap<>();
 
-    private MidiDevice matrixInputDevice;
-    private MidiDevice matrixOutputDevice;
-    private MidiDevice controlDevice;
-    private Receiver matrixReceiver;
+    private Settings                            settings;
+    private Supplier<MidiReceiver.NoteListener> controlListenerProvider;
+    private Supplier<MidiReceiver.NoteListener> matrixListenerProvider;
+
+    private static byte getLed(int x, int y)
+    {
+        return (byte) (x + 10 * y);
+    }
+
+    public void setupMidi(Settings settings, Supplier<MidiReceiver.NoteListener> controlListenerProvider,
+        Supplier<MidiReceiver.NoteListener> matrixListenerProvider)
+    {
+        this.settings = settings;
+        this.controlListenerProvider = controlListenerProvider;
+        this.matrixListenerProvider = matrixListenerProvider;
+        refresh();
+    }
 
     private static byte[] transform(int x, int y, boolean on)
     {
@@ -36,120 +69,269 @@ public class MidiDeviceContainer
             (byte) (247 & 0xff)};
     }
 
-    private MidiDevice addOutput(MidiDevice.Info info, String identifier)
+    /**
+     * Looks up the MIDI devices on the system again. Opened devices that are gone are closed; selected devices that
+     * are there but not open yet (plugged in since, or busy before) are opened.
+     */
+    public synchronized void refresh()
     {
-        MidiDevice device = null;
-        if (info != null)
+        availableInputs.clear();
+        availableOutputs.clear();
+        log("Looking for MIDI devices...");
+        for (MidiDevice.Info info : MidiSystem.getMidiDeviceInfo())
         {
             try
             {
-                device = MidiSystem.getMidiDevice(info);
-                if (device.getMaxReceivers() == 0)
+                MidiDevice device = MidiSystem.getMidiDevice(info);
+                // Java's own software synthesizer and sequencer aren't devices anyone would pick here
+                if (device instanceof Sequencer || device instanceof Synthesizer)
                 {
-                    log(identifier + " is not an output...");
+                    continue;
                 }
-                matrixReceiver = device.getReceiver();
-//                Receiver receiver = device.getReceiver();
-                device.open();
-                log("Opened MIDI output " + identifier);
+                log("[" + info.getName() + "] " + info.getDescription() + " (" + info.getVendor() + " "
+                    + info.getVersion() + ")");
+                // Inputs send us messages through transmitters, outputs take them through receivers
+                if (device.getMaxTransmitters() != 0)
+                {
+                    availableInputs.putIfAbsent(info.getName(), info);
+                }
+                if (device.getMaxReceivers() != 0)
+                {
+                    availableOutputs.putIfAbsent(info.getName(), info);
+                }
             }
-            catch (MidiUnavailableException e)
+            catch (MidiUnavailableException | RuntimeException exception)
             {
-                error(e);
+                error("Could not look at MIDI device " + info.getName(), exception);
             }
         }
-        else
-        {
-            log(identifier + " is not available...");
-        }
-        return device;
+
+        new ArrayList<>(openInputs.keySet()).stream().filter(name -> !availableInputs.containsKey(name))
+                                            .forEach(this::closeInput);
+        new ArrayList<>(openOutputs.keySet()).stream().filter(name -> !availableOutputs.containsKey(name))
+                                             .forEach(this::closeOutput);
+        settings.getMidiInputDevices().forEach(this::openInput);
+        settings.getMidiOutputDevices().forEach(this::openOutput);
     }
 
-    private MidiDevice addInput(MidiDevice.Info info, String identifier, Supplier<MidiReceiver> receiverProvider)
+    private void closeInput(String name)
     {
+        OpenInput input = openInputs.remove(name);
+        if (input != null)
+        {
+            try
+            {
+                input.transmitter().close();
+            }
+            catch (RuntimeException exception)
+            {
+                error("Could not close MIDI input " + name, exception);
+            }
+            closeQuietly(input.device());
+            log("Closed MIDI input " + name);
+        }
+    }
+
+    private void closeOutput(String name)
+    {
+        OpenOutput output = openOutputs.remove(name);
+        if (output != null)
+        {
+            try
+            {
+                output.receiver().close();
+            }
+            catch (RuntimeException exception)
+            {
+                error("Could not close MIDI output " + name, exception);
+            }
+            closeQuietly(output.device());
+            log("Closed MIDI output " + name);
+        }
+    }
+
+    private void openInput(String name)
+    {
+        MidiDevice.Info info = availableInputs.get(name);
+        if (info == null)
+        {
+            log("MIDI input " + name + " is not available...");
+            return;
+        }
+        if (openInputs.containsKey(name))
+        {
+            return;
+        }
         MidiDevice device = null;
         try
         {
-            if (info != null)
-            {
-                device = MidiSystem.getMidiDevice(info);
-                if (device.getMaxTransmitters() == 0)
-                {
-                    log(identifier + " is not an input...");
-                }
-
-                Transmitter transmitter = device.getTransmitter();
-                MidiReceiver receiver = receiverProvider.get();
-                transmitter.setReceiver(receiver);
-
-                device.open();
-                log("Opened MIDI input " + identifier);
-            }
-            else
-            {
-                log(identifier + " is not available...");
-            }
-
+            device = MidiSystem.getMidiDevice(info);
+            device.open();
+            Transmitter transmitter = device.getTransmitter();
+            transmitter.setReceiver(new MidiReceiver().addNoteListener(matrixListenerProvider.get())
+                                                      .addNoteListener(controlListenerProvider.get()));
+            openInputs.put(name, new OpenInput(device, transmitter));
+            log("Opened MIDI input " + name);
         }
         catch (Exception exception)
         {
-            // Continue without MIDI
-            error("Could not open device " + identifier, exception);
+            // Continue without this device
+            error("Could not open MIDI input " + name, exception);
+            closeQuietly(device);
         }
-        return device;
     }
 
-    public void close()
+    private void openOutput(String name)
     {
-        Optional.ofNullable(matrixInputDevice).ifPresent(MidiDevice::close);
-        Optional.ofNullable(matrixOutputDevice).ifPresent(MidiDevice::close);
-        Optional.ofNullable(controlDevice).ifPresent(MidiDevice::close);
-    }
-
-    private static byte getLed(int x, int y)
-    {
-        return (byte) (x + 10 * y);
-    }
-
-    public void setupMidi(Settings settings, Supplier<MidiReceiver.NoteListener> controlListenerProvider,
-        Supplier<MidiReceiver.NoteListener> matrixListenerProvider)
-    {
-        MidiDevice.Info[] midiDeviceInfo               = MidiSystem.getMidiDeviceInfo();
-        String            matrixInputDeviceIdentifier  = settings.getMidiMatrixInputDevice();
-        String            matrixOutputDeviceIdentifier = settings.getMidiMatrixOutputDevice();
-        String            controlDeviceIdentifier      = settings.getMidiControlDevice();
-        MidiDevice.Info selectedMatrixInputDevice  = null;
-        MidiDevice.Info selectedMatrixOutputDevice = null;
-        MidiDevice.Info selectedControlDevice      = null;
-        log("Looking for MIDI devices...");
-        for (MidiDevice.Info info : midiDeviceInfo)
+        MidiDevice.Info info = availableOutputs.get(name);
+        if (info == null)
         {
-            log("[" + info.getName() + "] " + info + ": " + info.getDescription() + " (" + info.getVendor() + " "
-                + info.getVersion() + ")");
-            if (matrixInputDeviceIdentifier != null && matrixInputDeviceIdentifier.equals(info.getName()))
-            {
-                selectedMatrixInputDevice = info;
-            }
-            if (matrixOutputDeviceIdentifier != null && matrixOutputDeviceIdentifier.equals(info.getName()))
-            {
-                selectedMatrixOutputDevice = info;
-            }
-            if (controlDeviceIdentifier != null && controlDeviceIdentifier.equals(info.getName()))
-            {
-                selectedControlDevice = info;
-            }
+            log("MIDI output " + name + " is not available...");
+            return;
         }
-        matrixInputDevice = addInput(selectedMatrixInputDevice, matrixInputDeviceIdentifier,
-            () -> new MidiReceiver().addNoteListener(matrixListenerProvider.get()));
-        controlDevice = addInput(selectedControlDevice, controlDeviceIdentifier,
-            () -> new MidiReceiver().addNoteListener(controlListenerProvider.get()));
-        matrixOutputDevice = addOutput(selectedMatrixOutputDevice, matrixOutputDeviceIdentifier);
+        if (openOutputs.containsKey(name))
+        {
+            return;
+        }
+        MidiDevice device = null;
+        try
+        {
+            device = MidiSystem.getMidiDevice(info);
+            device.open();
+            openOutputs.put(name, new OpenOutput(device, device.getReceiver()));
+            log("Opened MIDI output " + name);
+        }
+        catch (Exception exception)
+        {
+            error("Could not open MIDI output " + name, exception);
+            closeQuietly(device);
+        }
+    }
 
+    private static void closeQuietly(MidiDevice device)
+    {
+        if (device == null)
+        {
+            return;
+        }
+        try
+        {
+            device.close();
+        }
+        catch (RuntimeException exception)
+        {
+            error("Could not close MIDI device " + device.getDeviceInfo().getName(), exception);
+        }
+    }
 
+    /**
+     * The inputs to show: the ones on the system, then the selected ones that aren't.
+     */
+    public synchronized List<String> getInputNames()
+    {
+        return withMissing(availableInputs, settings.getMidiInputDevices());
+    }
+
+    private static List<String> withMissing(Map<String, MidiDevice.Info> available, List<String> selected)
+    {
+        List<String> names = new ArrayList<>(available.keySet());
+        selected.stream().filter(name -> !available.containsKey(name)).forEach(names::add);
+        return names;
+    }
+
+    /**
+     * The outputs to show: the ones on the system, then the selected ones that aren't.
+     */
+    public synchronized List<String> getOutputNames()
+    {
+        return withMissing(availableOutputs, settings.getMidiOutputDevices());
+    }
+
+    public synchronized boolean isInputSelected(String name)
+    {
+        return settings.getMidiInputDevices().contains(name);
+    }
+
+    public synchronized boolean isOutputSelected(String name)
+    {
+        return settings.getMidiOutputDevices().contains(name);
+    }
+
+    public boolean isInputOpen(String name)
+    {
+        return openInputs.containsKey(name);
+    }
+
+    public boolean isOutputOpen(String name)
+    {
+        return openOutputs.containsKey(name);
+    }
+
+    public synchronized boolean isInputAvailable(String name)
+    {
+        return availableInputs.containsKey(name);
+    }
+
+    public synchronized boolean isOutputAvailable(String name)
+    {
+        return availableOutputs.containsKey(name);
+    }
+
+    /**
+     * Selects or deselects an input, opening or closing it right away. Selected devices that aren't there stay
+     * selected, so they're opened once they are.
+     */
+    public synchronized void setInputSelected(String name, boolean selected)
+    {
+        List<String> devices = settings.getMidiInputDevices();
+        if (selected)
+        {
+            if (!devices.contains(name))
+            {
+                devices.add(name);
+            }
+            openInput(name);
+        }
+        else
+        {
+            devices.remove(name);
+            closeInput(name);
+        }
+    }
+
+    /**
+     * Selects or deselects an output, opening or closing it right away. See {@link #setInputSelected}.
+     */
+    public synchronized void setOutputSelected(String name, boolean selected)
+    {
+        List<String> devices = settings.getMidiOutputDevices();
+        if (selected)
+        {
+            if (!devices.contains(name))
+            {
+                devices.add(name);
+            }
+            openOutput(name);
+        }
+        else
+        {
+            devices.remove(name);
+            closeOutput(name);
+        }
+    }
+
+    public synchronized void close()
+    {
+        new ArrayList<>(openInputs.keySet()).forEach(this::closeInput);
+        new ArrayList<>(openOutputs.keySet()).forEach(this::closeOutput);
     }
 
     public void output(int x, int y, boolean on)
     {
+        if (openOutputs.isEmpty())
+        {
+            return;
+        }
 //        MidiMessage message = new ColorMessage(x, y, on);
         SysexMessage message   = new SysexMessage();
         byte[]       transform = transform(x, y, on);
@@ -161,8 +343,23 @@ public class MidiDeviceContainer
         {
             throw new RuntimeException(e);
         }
-        Optional.ofNullable(matrixReceiver).ifPresent(receiver -> receiver.send(message, -1));
+        for (OpenOutput output : openOutputs.values())
+        {
+            try
+            {
+                output.receiver().send(message, -1);
+            }
+            catch (RuntimeException exception)
+            {
+                // E.g. unplugged since: the other outputs still get it
+                error("Could not send to MIDI output " + output.device().getDeviceInfo().getName(), exception);
+            }
+        }
     }
+
+    private record OpenInput(MidiDevice device, Transmitter transmitter) {}
+
+    private record OpenOutput(MidiDevice device, Receiver receiver) {}
 
     private static class ColorMessage extends MidiMessage
     {

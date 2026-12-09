@@ -51,9 +51,11 @@ import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
+import be.cmbsoft.livecontrol.ui.AudioInputModal;
 import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
 import be.cmbsoft.livecontrol.ui.FileChooser;
+import be.cmbsoft.livecontrol.ui.MidiDevicesPanel;
 import be.cmbsoft.livecontrol.ui.OutputAssignmentUI;
 import be.cmbsoft.livecontrol.ui.OutputConfigurationPanel;
 import be.cmbsoft.livecontrol.ui.RecordingsPanel;
@@ -136,6 +138,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final MatrixRecorder  matrixRecorder;
     // One playback toggle per recording, made as recordings are added
     private       RecordingsPanel recordingsPanel;
+    private MidiDevicesPanel midiDevicesPanel;
     private final Map<String, Parameter>          parameterMap   = new HashMap<>();
     private final MidiDeviceContainer             midiContainer;
     private final ProgramState                    oscState;
@@ -617,7 +620,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
         outputManager.loadFromSettings();
 
-        audioProcessor = new AudioProcessor(this);
+        audioProcessor = new AudioProcessor(this, settings.getAudioInputDevice());
         loadSourcesFromSettings();
         loadEffectsFromSettings();
 
@@ -631,6 +634,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             loadIconShape("previous").orElse(new PShape()));
         tabBar = buildUI(gui, this);
         recordingsPanel = new RecordingsPanel(this);
+        midiDevicesPanel = new MidiDevicesPanel(this, midiContainer);
         outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
         outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
             UIBuilder.Tab.OUTPUTS.ordinal());
@@ -655,6 +659,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     @Override
     public void mouseWheel(MouseEvent event)
     {
+        if (oscModal instanceof AudioInputModal audioInputModal)
+        {
+            audioInputModal.mouseWheel(event.getCount());
+        }
         if (oscModal == null)
         {
             // Scrolls lists under the mouse, like the workspace list
@@ -663,6 +671,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         if (activeTab == UIBuilder.Tab.DEFAULT && oscModal == null)
         {
             recordingsPanel.mouseWheel(event.getCount());
+        }
+        if (activeTab == UIBuilder.Tab.SETTINGS && oscModal == null)
+        {
+            midiDevicesPanel.mouseWheel(event.getCount());
         }
         // Zoom the Oscillabstract workspace around the mouse
         if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
@@ -909,6 +921,40 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         textFont(getFont(18));
         text("Changes apply immediately. The Launchpad controls the top left 8x8 cells.",
             UIBuilder.SETTINGS_LABEL_X, UIBuilder.settingsRowY(values.length) + 20);
+        midiDevicesPanel.draw();
+
+        // Title and current device next to the "Choose..." button built in UIBuilder.configureSettingsTab()
+        fill(uiConfig.getFontColor());
+        textFont(getFont(32));
+        textAlign(LEFT, CENTER);
+        text("Audio input", UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_AUDIO_TOP);
+        textFont(getFont(22));
+        String audioInput = settings.getAudioInputDevice();
+        text(audioInput == null ? "System default" : audioInput,
+            UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
+            UIBuilder.SETTINGS_AUDIO_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE / 2f);
+        if (audioProcessor.isRestartNeeded(audioInput))
+        {
+            fill(220, 120, 80);
+            textFont(getFont(18));
+            text("Restart LiveControl to switch to this device",
+                UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
+                UIBuilder.SETTINGS_AUDIO_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE + 16);
+        }
+    }
+
+    /**
+     * Opens the dialog to pick the audio input device for the audio sources, which is remembered in the settings.
+     * The audio processor switches to it right away when it can, see {@link AudioProcessor#setInputDevice(String)}.
+     */
+    public void chooseAudioInput()
+    {
+        showModal(new AudioInputModal(settings.getAudioInputDevice(), device ->
+        {
+            settings.setAudioInputDevice(device);
+            audioProcessor.setInputDevice(device);
+            markSettingsChanged();
+        }));
     }
 
     /**
@@ -1149,9 +1195,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // No Oscillabstract source by default: that would need a workspace, and there are none to start with
         settings.setSources(new ArrayList<>(List.of(ildaSource, audioSource, beamSource)));
 
-        settings.setMidiMatrixInputDevice("MIDIIN2 (Launchpad Pro)");
-        settings.setMidiMatrixOutputDevice("MIDIOUT3 (Launchpad Pro)");
-        settings.setMidiControlDevice("nanoKONTROL2");
+        settings.setMidiInputDevices(List.of("MIDIIN2 (Launchpad Pro)", "nanoKONTROL2"));
+        settings.setMidiOutputDevices(List.of("MIDIOUT3 (Launchpad Pro)"));
 
         settings.getMidiMap().put(new ChannelAndNote(1, 12), "waveformHue");
         settings.getMidiMap().put(new ChannelAndNote(0, 0), "Playback speed");

@@ -87,10 +87,16 @@ public class Settings
     // The folder last picked for an ILDA folder source, so the folder chooser starts there next time
     private String lastIldaFolder;
     private       List<SourceSettings>           sources;
+    // MIDI devices by name; null until read from the file or filled from the legacy fields below
+    private       List<String>                   midiInputDevices;
+    private       List<String>                   midiOutputDevices;
+    // Legacy: one device per role, see getMidiInputDevices() and getMidiOutputDevices()
     private       String                         midiMatrixInputDevice;
     private       String                         midiMatrixOutputDevice;
     private       String                         midiControlDevice;
     private       String                         optimisationSettings;
+    // The audio input device by name, as the Processing Sound library lists it; null for the system default
+    private       String                         audioInputDevice;
     // Matrix size; settings files from before these existed keep the defaults
     private int matrixRows    = 8;
     private int matrixEffects = 4;
@@ -224,29 +230,73 @@ public class Settings
         this.sources = sources;
     }
 
-    public String getMidiMatrixInputDevice()
+    /**
+     * The names of the MIDI devices to listen to. Every one of them drives the matrix (notes) and the controllers
+     * (control changes). Settings files from before this existed get the old matrix input and control device.
+     */
+    public List<String> getMidiInputDevices()
     {
-        return midiMatrixInputDevice;
+        if (midiInputDevices == null)
+        {
+            midiInputDevices = new ArrayList<>();
+            addLegacyDevice(midiInputDevices, midiMatrixInputDevice);
+            addLegacyDevice(midiInputDevices, midiControlDevice);
+        }
+        return midiInputDevices;
     }
+
+    public void setMidiInputDevices(List<String> midiInputDevices)
+    {
+        this.midiInputDevices = midiInputDevices == null ? null : new ArrayList<>(midiInputDevices);
+    }
+
+    private static void addLegacyDevice(List<String> devices, String device)
+    {
+        if (device != null && !devices.contains(device))
+        {
+            devices.add(device);
+        }
+    }
+
+    /**
+     * The names of the MIDI devices the matrix state is sent to (the Launchpad lights). Settings files from before
+     * this existed get the old matrix output device.
+     */
+    public List<String> getMidiOutputDevices()
+    {
+        if (midiOutputDevices == null)
+        {
+            midiOutputDevices = new ArrayList<>();
+            addLegacyDevice(midiOutputDevices, midiMatrixOutputDevice);
+        }
+        return midiOutputDevices;
+    }
+
+    public void setMidiOutputDevices(List<String> midiOutputDevices)
+    {
+        this.midiOutputDevices = midiOutputDevices == null ? null : new ArrayList<>(midiOutputDevices);
+    }
+
+    public String getAudioInputDevice()
+    {
+        return audioInputDevice;
+    }
+
+    public void setAudioInputDevice(String audioInputDevice)
+    {
+        this.audioInputDevice = audioInputDevice;
+    }
+
+    // Only in old settings, read to fill the device lists above and never written: setters without getters
 
     public void setMidiMatrixInputDevice(String midiMatrixInputDevice)
     {
         this.midiMatrixInputDevice = midiMatrixInputDevice;
     }
 
-    public String getMidiMatrixOutputDevice()
-    {
-        return midiMatrixOutputDevice;
-    }
-
     public void setMidiMatrixOutputDevice(String midiMatrixOutputDevice)
     {
         this.midiMatrixOutputDevice = midiMatrixOutputDevice;
-    }
-
-    public String getMidiControlDevice()
-    {
-        return midiControlDevice;
     }
 
     public void setMidiControlDevice(String midiControlDevice)
