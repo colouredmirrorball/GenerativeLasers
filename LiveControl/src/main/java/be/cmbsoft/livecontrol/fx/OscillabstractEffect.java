@@ -30,6 +30,7 @@ import static be.cmbsoft.livecontrol.LiveControl.log;
  * of the first row that uses the effect, so it shows a live preview while it's edited.
  * <p>
  * Elements process their input when they update, so a frame needs one frame per element in the chain to come out.
+ * A new copy is therefore run several times on its first frame, so its output isn't empty while the chain fills up.
  */
 public class OscillabstractEffect extends Effect
 {
@@ -78,7 +79,15 @@ public class OscillabstractEffect extends Effect
             return points;
         }
         copy.input.setFrame(frame);
-        host.processWorkspace(copy.workspace);
+        // A new copy has nothing in its chain yet: the frame would take a run per element to reach the output, and
+        // until then the row would output nothing (a dark flash every time the effect is switched on). So a new
+        // copy runs until the frame has had time to get through every element.
+        int runs = copy.primed ? 1 : Math.max(1, copy.workspace.getElements().size());
+        for (int run = 0; run < runs; run++)
+        {
+            host.processWorkspace(copy.workspace);
+        }
+        copy.primed = true;
         copy.used = true;
         return toPoints(copy.output.getFrame());
     }
@@ -234,6 +243,8 @@ public class OscillabstractEffect extends Effect
         private final ExternalInput  input;
         private final ExternalOutput output;
         private       boolean        used;
+        // Set once the copy has run enough times to fill its chain, see apply(int, List)
+        private boolean primed;
 
         private RowCopy(Workspace workspace, ExternalInput input, ExternalOutput output)
         {
