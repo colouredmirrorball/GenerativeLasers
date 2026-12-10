@@ -21,7 +21,8 @@ import be.cmbsoft.ildaviewer.oscillabstract.midi.MidiType;
 import static be.cmbsoft.livecontrol.LiveControl.error;
 
 /**
- * Gives Oscillabstract (its MIDI elements and scripts) the MIDI devices of LiveControl, see {@link MidiHost}: it keeps
+ * Gives Oscillabstract (its External signal elements and scripts) the MIDI devices of LiveControl, see
+ * {@link MidiHost}: it keeps
  * the last value of every note and controller of every input and the most recent messages, and sends what they send
  * to the open outputs.
  * <p>

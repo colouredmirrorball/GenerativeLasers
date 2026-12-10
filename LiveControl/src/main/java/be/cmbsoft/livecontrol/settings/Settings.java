@@ -129,6 +129,8 @@ public class Settings
     private       String                         optimisationSettings;
     // The audio input device by name, as the Processing Sound library lists it; null for the system default
     private       String                         audioInputDevice;
+    public static final int DEFAULT_OSC_INPUT_PORT = 9000;
+    private             int oscInputPort           = DEFAULT_OSC_INPUT_PORT;
     // Matrix size; settings files from before these existed keep the defaults
     private int matrixRows    = 8;
     private int matrixEffects = 4;
@@ -307,6 +309,20 @@ public class Settings
     public void setMidiOutputDevices(List<String> midiOutputDevices)
     {
         this.midiOutputDevices = midiOutputDevices == null ? null : new ArrayList<>(midiOutputDevices);
+    }
+
+    /**
+     * The UDP port the whole program listens on for OSC (Oscillabstract's External signal elements and scripts), 0 to
+     * not listen. Settings files from before this existed get the default.
+     */
+    public int getOscInputPort()
+    {
+        return oscInputPort;
+    }
+
+    public void setOscInputPort(int oscInputPort)
+    {
+        this.oscInputPort = Math.clamp(oscInputPort, 0, 65535);
     }
 
     public String getAudioInputDevice()

@@ -1,7 +1,8 @@
 package be.cmbsoft.livecontrol;
 
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
 import java.io.File;
-import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +31,7 @@ import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.ildaviewer.oscillabstract.WorkspaceEdit;
+import be.cmbsoft.ildaviewer.oscillabstract.osc.OscReceiver;
 import be.cmbsoft.livecontrol.actions.FlashDisabledAction;
 import be.cmbsoft.livecontrol.actions.FlashEnabledAction;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
@@ -46,10 +48,11 @@ import be.cmbsoft.livecontrol.fx.TrivialEffect;
 import be.cmbsoft.livecontrol.midi.LiveMidiHost;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
 import be.cmbsoft.livecontrol.midi.MidiMapper;
-import be.cmbsoft.livecontrol.settings.ChannelAndNote;
 import be.cmbsoft.livecontrol.settings.MatrixRecording;
 import be.cmbsoft.livecontrol.settings.Settings;
+import be.cmbsoft.livecontrol.settings.SettingsLoader;
 import be.cmbsoft.livecontrol.settings.SourceSettings;
+import be.cmbsoft.livecontrol.settings.UnknownSourceSettings;
 import be.cmbsoft.livecontrol.sources.AudioEffectsSourceWrapper;
 import be.cmbsoft.livecontrol.sources.BeamSourceWrapper;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
@@ -78,7 +81,6 @@ import cmbsoft.cgui.widgets.GuiLinearLayout;
 import cmbsoft.cgui.widgets.GuiTabBar;
 import cmbsoft.cgui.widgets.GuiToggle;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.module.SimpleModule;
 import processing.core.PApplet;
 import processing.core.PFont;
 import processing.core.PGraphics;
@@ -153,6 +155,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // The flash mode toggle on the Play tab; MIDI and undo can change flash mode too, so it follows the matrix
     private       GuiToggle              flashToggle;
     private final ProgramState                    oscState;
+    // OSC for Oscillabstract (External signal elements, scripts), see chooseOscPort()
+    private final OscReceiver oscReceiver;
     public        PGraphics                       previousIcon;
     public        PGraphics                       nextIcon;
     private Oscillabstract oscillabstract;
@@ -200,33 +204,17 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     public LiveControl()
     {
-        Settings settings1;
-        boolean settingsLoaded = false;
         log("Hello there! This is Generative Lasers.");
-        objectMapper = new ObjectMapper();
-        SimpleModule customDeserialiserModule = new SimpleModule();
-        customDeserialiserModule.addKeyDeserializer(ChannelAndNote.class,
-            new ChannelAndNote.ChannelAndNoteDeserialiser());
-        objectMapper.registerModule(customDeserialiserModule);
-        try
+        objectMapper = SettingsLoader.createMapper();
+        // What's outdated in the file is left out, the rest is kept; see SettingsLoader
+        SettingsLoader.Result loadResult = SettingsLoader.load(objectMapper, settingsFile);
+        loadResult.problems().forEach(problem -> log("Settings: " + problem));
+        if (loadResult.backup() != null)
         {
-            if (settingsFile.exists())
-            {
-                settings1 = objectMapper.readValue(settingsFile, Settings.class);
-                settingsLoaded = true;
-            }
-            else
-            {
-                settings1 = new Settings();
-            }
+            log("Settings: the settings file as it was is backed up to " + loadResult.backup());
         }
-        catch (IOException e)
-        {
-            settings1 = new Settings();
-            error(e);
-            log("Could not initialise settings...");
-        }
-        settings = settings1;
+        boolean settingsLoaded = loadResult.loaded();
+        settings = loadResult.settings();
         removeDuplicateEtherdreamOutputs(settings);
         oscState = new ProgramState();
         oscState.setSettings(getDefaultSettings());
@@ -251,7 +239,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         midiTargets = new MidiTargets(this);
         midiMapper = new MidiMapper(settings, midiContainer, midiTargets, drawThreadTasks::add,
             this::markSettingsChanged);
-        // Oscillabstract (its MIDI elements and scripts) gets all MIDI input too, and can send
+        // Oscillabstract (its External signal elements and scripts) gets all MIDI input too, and can send
         LiveMidiHost oscillabstractMidi = new LiveMidiHost(midiContainer, midiMapper);
         oscState.setMidi(oscillabstractMidi);
         midiContainer.setupMidi(settings, (device, input) ->
@@ -259,6 +247,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             oscillabstractMidi.onMidi(device, input);
             midiMapper.onMidi(device, input);
         });
+        // And OSC: one UDP port for the whole program
+        oscReceiver = new OscReceiver();
+        oscReceiver.listen(settings.getOscInputPort());
+        oscState.setOsc(oscReceiver);
     }
 
     public static void log(String what)
@@ -318,6 +310,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             case OscillabstractSourceWrapper.OscillabstractSourceSettings oscillabstractSourceSettings ->
                 oscillabstractSourceFromSettings(oscillabstractSourceSettings);
             case EmptySourceWrapper.EmptySourceSettings empty -> new EmptySourceWrapper();
+            case UnknownSourceSettings unknown -> new EmptySourceWrapper();
 
             default -> throw new IllegalStateException("Unexpected value: " + sourceSettings);
         };
@@ -929,6 +922,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         outputManager.haltAll();
         saveSettings();
         midiContainer.close();
+        oscReceiver.close();
         super.exit();
     }
 
@@ -989,6 +983,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         text(audioInput == null ? "System default" : audioInput,
             UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
             UIBuilder.SETTINGS_AUDIO_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE / 2f);
+        drawOscSettings();
         if (audioProcessor.isRestartNeeded(audioInput))
         {
             fill(220, 120, 80);
@@ -997,6 +992,71 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                 UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
                 UIBuilder.SETTINGS_AUDIO_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE + 16);
         }
+    }
+
+    /**
+     * Title and status next to the "Port..." button built in UIBuilder.configureSettingsTab().
+     */
+    private void drawOscSettings()
+    {
+        fill(uiConfig.getFontColor());
+        textFont(getFont(32));
+        textAlign(LEFT, CENTER);
+        text("OSC input", UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_OSC_TOP);
+        textFont(getFont(22));
+        if (!oscReceiver.isListening() && oscReceiver.getPort() > 0)
+        {
+            fill(220, 120, 80);
+        }
+        text(oscReceiver.getStatus(), UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
+            UIBuilder.SETTINGS_OSC_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE / 2f);
+        fill(uiConfig.getFontColor(), 150);
+        textFont(getFont(18));
+        text("For External signal elements and scripts in Oscillabstract",
+            UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_OSC_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE + 16);
+    }
+
+    /**
+     * Asks for the UDP port to listen on for OSC (0 to not listen), which is remembered in the settings and applies
+     * right away.
+     */
+    public void chooseOscPort()
+    {
+        int current = settings.getOscInputPort();
+        SwingUtilities.invokeLater(() ->
+        {
+            Object answer = JOptionPane.showInputDialog(null,
+                "UDP port to listen on for OSC (1 to 65535, 0 to not listen).\n"
+                    + "Send OSC to this computer's address on this port; External signal elements and scripts in "
+                    + "Oscillabstract get it.", "OSC input", JOptionPane.QUESTION_MESSAGE, null, null,
+                String.valueOf(current));
+            if (answer == null)
+            {
+                return;
+            }
+            int port;
+            try
+            {
+                port = Integer.parseInt(answer.toString().strip());
+            }
+            catch (NumberFormatException e)
+            {
+                port = -1;
+            }
+            if (port < 0 || port > 65535)
+            {
+                JOptionPane.showMessageDialog(null, "\"" + answer + "\" is not a port: give a number from 1 to 65535, "
+                    + "or 0 to not listen.", "OSC input", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            int chosen = port;
+            drawThreadTasks.add(() ->
+            {
+                settings.setOscInputPort(chosen);
+                oscReceiver.listen(chosen);
+                markSettingsChanged();
+            });
+        });
     }
 
     /**

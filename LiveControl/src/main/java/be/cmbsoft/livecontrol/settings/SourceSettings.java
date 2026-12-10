@@ -8,7 +8,10 @@ import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+// Sources of types this version doesn't know load as UnknownSourceSettings: an empty row
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME,
+    property = "type",
+    defaultImpl = UnknownSourceSettings.class)
 @JsonSubTypes({@JsonSubTypes.Type(value = AudioEffectsSourceWrapper.AudioEffectsSettings.class, name = "audioEffects"),
     @JsonSubTypes.Type(value = BeamSourceWrapper.BeamSourceSettings.class, name = "beam"),
     @JsonSubTypes.Type(value = EmptySourceWrapper.EmptySourceSettings.class, name = "empty"),

@@ -71,6 +71,9 @@ public class UIBuilder
     public static final int SETTINGS_AUDIO_TOP          = settingsRowY(MATRIX_SIZE_LABELS.length) + 110;
     public static final int SETTINGS_AUDIO_BUTTON_Y     = SETTINGS_AUDIO_TOP + 40;
     public static final int SETTINGS_AUDIO_BUTTON_WIDTH = 200;
+    // OSC input, below the audio input
+    public static final int SETTINGS_OSC_TOP      = SETTINGS_AUDIO_BUTTON_Y + SETTINGS_BUTTON_SIZE + 80;
+    public static final int SETTINGS_OSC_BUTTON_Y = SETTINGS_OSC_TOP + 40;
 
     /**
      * Builds the UI and returns the tab bar.
@@ -249,6 +252,13 @@ public class UIBuilder
            .setFontSize(28)
            .setInfoText("Choose the audio input device")
            .setPressAction(parent::chooseAudioInput)
+           .setGroupIndex(SETTINGS.ordinal());
+        gui.addButton("Choose OSC port").setTitle("Port...")
+           .setPosition(SETTINGS_LABEL_X, SETTINGS_OSC_BUTTON_Y)
+           .setSize(SETTINGS_AUDIO_BUTTON_WIDTH, SETTINGS_BUTTON_SIZE)
+           .setFontSize(28)
+           .setInfoText("Choose the UDP port LiveControl listens on for OSC")
+           .setPressAction(parent::chooseOscPort)
            .setGroupIndex(SETTINGS.ordinal());
     }
 
