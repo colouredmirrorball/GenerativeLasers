@@ -4,9 +4,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.laseroutput.Bounds;
+import be.cmbsoft.livecontrol.midi.MidiMapping;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -77,7 +80,36 @@ public class Settings
 
     private final List<LsxOutputSettings>        lsxOutputs        = new ArrayList<>();
     private final List<EtherdreamOutputSettings> etherdreamOutputs = new ArrayList<>();
+    // Legacy: control change (channel:controller) to parameter name, from before midiMappings. Read to convert it
+    // (see MidiMapper.migrate()), never written.
     private final Map<ChannelAndNote, String>    midiMap           = new HashMap<>();
+    // What the MIDI controls do. Null until read from the file or converted from the legacy midiMap. Read on the MIDI
+    // threads while the draw thread changes it, hence the copy-on-write list.
+    private       List<MidiMapping>              midiMappings;
+    // The preset applied to a device, by MidiDevices.deviceKey(): its init messages are sent when the device's output
+    // is opened, and mappings learned on it get its feedback values
+    private       Map<String, String>            midiDevicePresets = new ConcurrentHashMap<>();
+
+    public List<MidiMapping> getMidiMappings()
+    {
+        return midiMappings;
+    }
+
+    public void setMidiMappings(List<MidiMapping> midiMappings)
+    {
+        this.midiMappings = midiMappings == null ? null : new CopyOnWriteArrayList<>(midiMappings);
+    }
+
+    public Map<String, String> getMidiDevicePresets()
+    {
+        return midiDevicePresets;
+    }
+
+    public void setMidiDevicePresets(Map<String, String> midiDevicePresets)
+    {
+        this.midiDevicePresets = midiDevicePresets == null ? new ConcurrentHashMap<>()
+            : new ConcurrentHashMap<>(midiDevicePresets);
+    }
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public List<String> getOscillabstractFiles()
@@ -314,9 +346,20 @@ public class Settings
         this.optimisationSettings = optimisationSettings;
     }
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public Map<ChannelAndNote, String> getMidiMap()
     {
         return midiMap;
+    }
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public void setMidiMap(Map<ChannelAndNote, String> midiMap)
+    {
+        this.midiMap.clear();
+        if (midiMap != null)
+        {
+            this.midiMap.putAll(midiMap);
+        }
     }
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)

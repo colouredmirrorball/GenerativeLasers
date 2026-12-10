@@ -1,6 +1,5 @@
 package be.cmbsoft.livecontrol.midi;
 
-import javax.sound.midi.InvalidMidiDataException;
 import javax.sound.midi.MidiDevice;
 import javax.sound.midi.MidiMessage;
 import javax.sound.midi.MidiSystem;
@@ -8,14 +7,13 @@ import javax.sound.midi.MidiUnavailableException;
 import javax.sound.midi.Receiver;
 import javax.sound.midi.Sequencer;
 import javax.sound.midi.Synthesizer;
-import javax.sound.midi.SysexMessage;
 import javax.sound.midi.Transmitter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
 
 import be.cmbsoft.livecontrol.settings.Settings;
 
@@ -26,9 +24,10 @@ import static be.cmbsoft.livecontrol.LiveControl.log;
  * The MIDI devices LiveControl talks to, any number of inputs and outputs, chosen by name in the settings (see
  * {@link Settings#getMidiInputDevices()} and {@link Settings#getMidiOutputDevices()}).
  * <p>
- * Every input drives both the matrix (notes) and the controllers (control changes); every output gets the matrix
- * state (the Launchpad lights). The devices on the system are looked up by {@link #refresh()}, so devices plugged in
- * later show up and selected devices that were missing get opened.
+ * Every input passes its messages to the listener given to {@link #setupMidi} (the {@link MidiMapper}, which decides
+ * what they do); outputs get what the mapper sends them (LED feedback, see {@link #send}). The devices on the system
+ * are looked up by {@link #refresh()}, so devices plugged in later show up and selected devices that were missing get
+ * opened.
  */
 public class MidiDeviceContainer
 {
@@ -39,34 +38,14 @@ public class MidiDeviceContainer
     private final Map<String, OpenInput>       openInputs       = new ConcurrentHashMap<>();
     private final Map<String, OpenOutput>      openOutputs      = new ConcurrentHashMap<>();
 
-    private Settings                            settings;
-    private Supplier<MidiReceiver.NoteListener> controlListenerProvider;
-    private Supplier<MidiReceiver.NoteListener> matrixListenerProvider;
+    private Settings              settings;
+    private MidiReceiver.Listener listener;
 
-    private static byte getLed(int x, int y)
-    {
-        return (byte) (x + 10 * y);
-    }
-
-    public void setupMidi(Settings settings, Supplier<MidiReceiver.NoteListener> controlListenerProvider,
-        Supplier<MidiReceiver.NoteListener> matrixListenerProvider)
+    public void setupMidi(Settings settings, MidiReceiver.Listener listener)
     {
         this.settings = settings;
-        this.controlListenerProvider = controlListenerProvider;
-        this.matrixListenerProvider = matrixListenerProvider;
+        this.listener = listener;
         refresh();
-    }
-
-    private static byte[] transform(int x, int y, boolean on)
-    {
-//        return new byte[]{(byte) (240 & 0xff), 0, 32 & 0xff, 41 & 0xff, 2 & 0xff, 16 & 0xff, 11 & 0xff,
-//            (byte) (getLed(x, y) & 0xff),
-//            127 & 0xff, 60 & 0xff, 0,
-//            (byte) (247 & 0xff)};
-        return new byte[]{(byte) (0xf0 & 0xff), 0, 0x20 & 0xff, 0x29 & 0xff, 0x02 & 0xff, 0x10 & 0xff, 0x8 & 0xff,
-            (byte) (getLed(x, y) & 0xff),
-            127 & 0xff, 60 & 0xff, 0,
-            (byte) (247 & 0xff)};
     }
 
     /**
@@ -168,8 +147,7 @@ public class MidiDeviceContainer
             device = MidiSystem.getMidiDevice(info);
             device.open();
             Transmitter transmitter = device.getTransmitter();
-            transmitter.setReceiver(new MidiReceiver().addNoteListener(matrixListenerProvider.get())
-                                                      .addNoteListener(controlListenerProvider.get()));
+            transmitter.setReceiver(new MidiReceiver(name, listener));
             openInputs.put(name, new OpenInput(device, transmitter));
             log("Opened MIDI input " + name);
         }
@@ -326,69 +304,75 @@ public class MidiDeviceContainer
         new ArrayList<>(openOutputs.keySet()).forEach(this::closeOutput);
     }
 
-    public void output(int x, int y, boolean on)
+    /**
+     * The names of the inputs that are open right now.
+     */
+    public List<String> getOpenInputNames()
     {
-        if (openOutputs.isEmpty())
+        return List.copyOf(openInputs.keySet());
+    }
+
+    /**
+     * The names of the outputs that are open right now.
+     */
+    public Set<String> getOpenOutputNames()
+    {
+        return Set.copyOf(openOutputs.keySet());
+    }
+
+    /**
+     * Sends a message to an open output. Does nothing when it isn't open (anymore).
+     *
+     * @return whether it was sent
+     */
+    public boolean send(String outputName, MidiMessage message)
+    {
+        OpenOutput output = openOutputs.get(outputName);
+        if (output == null)
         {
-            return;
+            return false;
         }
-//        MidiMessage message = new ColorMessage(x, y, on);
-        SysexMessage message   = new SysexMessage();
-        byte[]       transform = transform(x, y, on);
         try
         {
-            message.setMessage(transform, transform.length);
+            output.receiver().send(message, -1);
+            return true;
         }
-        catch (InvalidMidiDataException e)
+        catch (RuntimeException exception)
         {
-            throw new RuntimeException(e);
+            // E.g. unplugged since
+            error("Could not send to MIDI output " + outputName, exception);
+            return false;
         }
-        for (OpenOutput output : openOutputs.values())
+    }
+
+    /**
+     * Makes sure an output of the same device as an input is selected, so it can get LED feedback. Nothing changes
+     * when one already is, or when the device has no output. Prefers the output on the same port as the input
+     * ("MIDIOUT2 (Launchpad Pro)" for "MIDIIN2 (Launchpad Pro)", or the same name).
+     *
+     * @return the output that was selected, null if none was
+     */
+    public synchronized String selectOutputFor(String inputName)
+    {
+        String key = MidiDevices.deviceKey(inputName);
+        if (key == null || settings.getMidiOutputDevices().stream()
+                                   .anyMatch(name -> key.equals(MidiDevices.deviceKey(name))))
         {
-            try
-            {
-                output.receiver().send(message, -1);
-            }
-            catch (RuntimeException exception)
-            {
-                // E.g. unplugged since: the other outputs still get it
-                error("Could not send to MIDI output " + output.device().getDeviceInfo().getName(), exception);
-            }
+            return null;
         }
+        String samePort = inputName.replaceFirst("(?i)^MIDIIN", "MIDIOUT");
+        String choice = availableOutputs.containsKey(samePort) ? samePort
+            : availableOutputs.keySet().stream().filter(name -> key.equals(MidiDevices.deviceKey(name))).findFirst()
+                              .orElse(null);
+        if (choice != null)
+        {
+            setOutputSelected(choice, true);
+        }
+        return choice;
     }
 
     private record OpenInput(MidiDevice device, Transmitter transmitter) {}
 
     private record OpenOutput(MidiDevice device, Receiver receiver) {}
-
-    private static class ColorMessage extends MidiMessage
-    {
-        public ColorMessage(int x, int y, boolean on)
-        {
-            super(transform(x, y, on));
-        }
-
-        private static byte[] transform(int x, int y, boolean on)
-        {
-            return new byte[]{(byte) (240 & 0xff), 0, 32 & 0xff, 41 & 0xff, 2 & 0xff, 16 & 0xff, 11 & 0xff,
-                (byte) (getLed(x, y) & 0xff),
-                127 & 0xff, 60 & 0xff, 0,
-                (byte) (247 & 0xff)};
-        }
-
-
-        private static byte getColor(boolean on)
-        {
-            return (byte) (on ? 0x3 : 0);
-        }
-
-        @Override
-        public Object clone()
-        {
-            // ??
-            return this;
-        }
-
-    }
 
 }

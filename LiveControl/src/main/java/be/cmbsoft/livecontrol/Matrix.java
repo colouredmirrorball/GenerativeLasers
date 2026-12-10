@@ -13,7 +13,7 @@ import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.EffectType;
 import be.cmbsoft.livecontrol.fx.ProgramState;
 import be.cmbsoft.livecontrol.fx.TrivialEffect;
-import be.cmbsoft.livecontrol.midi.MidiReceiver;
+import be.cmbsoft.livecontrol.midi.MidiTarget;
 import be.cmbsoft.livecontrol.settings.SourceSettings;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.Source;
@@ -30,7 +30,7 @@ import static processing.core.PConstants.P3D;
  * The amount of rows, effect columns and output columns can be changed while running, see
  * {@link #resize(int, int, int)}.
  */
-public class Matrix implements MidiReceiver.NoteListener
+public class Matrix
 {
     public static final int DEFAULT_ROWS    = 8;
     public static final int DEFAULT_EFFECTS = 4;
@@ -146,38 +146,6 @@ public class Matrix implements MidiReceiver.NoteListener
     public int getOutputs()
     {
         return outputs;
-    }
-
-    @Override
-    public void noteOn(int channel, int pitch, int velocity)
-    {
-        int x = 8 - pitch / 10;
-        int y = pitch % 10 - 1;
-        if (flashMode)
-        {
-            enable(x, y);
-        }
-        else
-        {
-            toggleAndPublish(x, y);
-        }
-    }
-
-    @Override
-    public void noteOff(int channel, int pitch, int velocity)
-    {
-        int x = 8 - pitch / 10;
-        int y = pitch % 10 - 1;
-        if (flashMode)
-        {
-            disable(x, y);
-        }
-    }
-
-    @Override
-    public void controlChange(int channel, int pitch, int velocity)
-    {
-
     }
 
     /**
@@ -395,17 +363,27 @@ public class Matrix implements MidiReceiver.NoteListener
             output.display(parent, x, y, size, size);
             x += size + padding;
         }
-        parent.stroke(parent.getUiConfig().getForegroundColor());
         boolean[][] theMatrix = matrix;
+        // The cell whose MIDI control is being learned is outlined
+        String learning = parent.getMidiMapper().getLearningTarget();
         for (int i = 0; i < theMatrix.length; i++)
         {
             x = getGridX();
             y = getRowY(i);
             for (int j = 0; j < theMatrix[i].length; j++)
             {
+                String target = MidiTarget.cell(i, j);
                 if (parent.isMouseClicked() && parent.isMouseOver(x, y, x + size, y + size))
                 {
-                    toggleAndPublish(i, j);
+                    // Right-click: learn the MIDI control for this cell
+                    if (parent.mouseButton == PConstants.RIGHT)
+                    {
+                        parent.learnMidi(target);
+                    }
+                    else
+                    {
+                        toggleAndPublish(i, j);
+                    }
                     parent.releaseMouse();
                 }
                 if (theMatrix[i][j])
@@ -416,10 +394,15 @@ public class Matrix implements MidiReceiver.NoteListener
                 {
                     parent.fill(0);
                 }
+                boolean learningThis = target.equals(learning);
+                parent.strokeWeight(learningThis ? 4 : 1);
+                parent.stroke(learningThis ? parent.getUiConfig().getActiveColor()
+                    : parent.getUiConfig().getForegroundColor());
                 parent.rect(x, y, size, size);
                 x += size + padding;
             }
         }
+        parent.strokeWeight(1);
     }
 
     /**
@@ -576,6 +559,23 @@ public class Matrix implements MidiReceiver.NoteListener
             theMatrix[i][j] = !theMatrix[i][j];
             publish(i, j, theMatrix[i][j]);
         }
+    }
+
+    /**
+     * Switches a cell on when it's off and off when it's on. Coordinates outside the matrix are ignored.
+     */
+    public void toggle(int row, int column)
+    {
+        toggleAndPublish(row, column);
+    }
+
+    /**
+     * Whether a cell is on; false for coordinates outside the matrix.
+     */
+    public boolean isEnabled(int row, int column)
+    {
+        boolean[][] theMatrix = matrix;
+        return isInside(theMatrix, row, column) && theMatrix[row][column];
     }
 
     public boolean isFlashMode()

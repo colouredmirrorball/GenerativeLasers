@@ -3,76 +3,50 @@ package be.cmbsoft.livecontrol.midi;
 import javax.sound.midi.MidiMessage;
 import javax.sound.midi.Receiver;
 import javax.sound.midi.ShortMessage;
-import java.util.ArrayList;
-import java.util.List;
+
+import be.cmbsoft.ildaviewer.oscillabstract.midi.MidiType;
 
 import static be.cmbsoft.livecontrol.LiveControl.log;
 
+/**
+ * Receives the messages of one MIDI input and passes its notes and control changes on, with the name of the device.
+ * Runs on the MIDI thread of the device.
+ */
 public class MidiReceiver implements Receiver
 {
-    private final List<NoteListener> listeners = new ArrayList<>();
+    private final String   device;
+    private final Listener listener;
 
-    public MidiReceiver()
+    public MidiReceiver(String device, Listener listener)
     {
+        this.device = device;
+        this.listener = listener;
     }
 
     @Override
     public void send(MidiMessage message, long timeStamp)
     {
-        if (message instanceof ShortMessage shortMessage)
+        if (!(message instanceof ShortMessage shortMessage))
         {
-            int command = shortMessage.getCommand();
-            int channel = shortMessage.getChannel();
-            int data1   = shortMessage.getData1();
-            int data2   = shortMessage.getData2();
-
-
-            // Note On event
-            if (command == ShortMessage.NOTE_ON)
-            {
-                logMidi("Note On - Channel: " + channel + ", Note: " + data1 + ", Velocity: " + data2);
-                noteOn(channel, data1, data2);
-            }
-            // Note Off event
-            else if (command == ShortMessage.NOTE_OFF)
-            {
-                logMidi("Note Off - Channel: " + channel + ", Note: " + data1 + ", Velocity: " + data2);
-                noteOff(channel, data1, data2);
-            }
-            // Control Change event
-            else if (command == ShortMessage.CONTROL_CHANGE)
-            {
-                logMidi("Control Change - Channel: " + channel + ", Controller: " + data1 + ", Value: " + data2);
-                controlChange(channel, data1, data2);
-            }
+            return;
         }
-    }
-
-    protected void controlChange(int channel, int controller, int value)
-    {
-        listeners.forEach(rec -> rec.controlChange(channel, controller, value));
-    }
-
-    protected void noteOff(int channel, int pitch, int velocity)
-    {
-        listeners.forEach(rec -> rec.noteOff(channel, pitch, velocity));
-    }
-
-    protected void noteOn(int channel, int pitch, int velocity)
-    {
-        if (velocity == 0)
+        int command = shortMessage.getCommand();
+        int channel = shortMessage.getChannel();
+        int data1   = shortMessage.getData1();
+        int data2   = shortMessage.getData2();
+        MidiInput input = switch (command)
         {
-            listeners.forEach(rec -> rec.noteOff(channel, pitch, velocity));
-        }
-        else
+            case ShortMessage.NOTE_ON -> new MidiInput(MidiType.NOTE, channel, data1, data2);
+            // The release velocity doesn't matter: a note off is a value of 0
+            case ShortMessage.NOTE_OFF -> new MidiInput(MidiType.NOTE, channel, data1, 0);
+            case ShortMessage.CONTROL_CHANGE -> new MidiInput(MidiType.CC, channel, data1, data2);
+            default -> null;
+        };
+        if (input != null)
         {
-            listeners.forEach(rec -> rec.noteOn(channel, pitch, velocity));
+            log("[" + device + "] " + input);
+            listener.onMidi(device, input);
         }
-    }
-
-    private void logMidi(String message)
-    {
-        log(message);
     }
 
     @Override
@@ -80,20 +54,12 @@ public class MidiReceiver implements Receiver
     {
     }
 
-    public MidiReceiver addNoteListener(NoteListener listener)
+    public interface Listener
     {
-        listeners.add(listener);
-        return this;
-    }
-
-    public interface NoteListener
-    {
-        void noteOn(int channel, int pitch, int velocity);
-
-        void noteOff(int channel, int pitch, int velocity);
-
-        void controlChange(int channel, int pitch, int velocity);
-
+        /**
+         * Called on the MIDI thread of the device.
+         */
+        void onMidi(String device, MidiInput input);
     }
 
 }

@@ -12,12 +12,14 @@ import cmbsoft.cgui.widgets.GUIContainer;
 import cmbsoft.cgui.widgets.GuiElement;
 import cmbsoft.cgui.widgets.GuiLinearLayout;
 import cmbsoft.cgui.widgets.GuiTabBar;
+import cmbsoft.cgui.widgets.GuiToggle;
 import cmbsoft.cgui.widgets.PositionCalculator;
 import processing.core.PVector;
 
 import static be.cmbsoft.livecontrol.LiveControl.log;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.ABOUT;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.DEFAULT;
+import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.MIDI;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.OSCILLABSTRACT;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.OUTPUTS;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.SETTINGS;
@@ -80,6 +82,7 @@ public class UIBuilder
                               .addTab("Outputs", OUTPUTS.ordinal())
                               .addTab("Oscillabstract", OSCILLABSTRACT.ordinal())
                               .addTab("Settings", SETTINGS.ordinal())
+                              .addTab("MIDI", MIDI.ordinal())
                               .addTab("About", ABOUT.ordinal())
                               .setTabHeight(TAB_HEIGHT)
                               .setPadding(TAB_PADDING)
@@ -128,7 +131,10 @@ public class UIBuilder
         }
 
 
-        gui.addToggle("Flash mode").setEnabledAction(() -> parent.doAction(new FlashEnabledAction(parent)))
+        // Kept by LiveControl, which keeps it in step with the matrix (MIDI and undo change flash mode too)
+        GuiToggle flashToggle = gui.addToggle("Flash mode");
+        parent.setFlashToggle(flashToggle);
+        flashToggle.setEnabledAction(() -> parent.doAction(new FlashEnabledAction(parent)))
            .setDisabledAction(() -> parent.doAction(new FlashDisabledAction(parent))).setPosition(
                new PositionCalculator()
                {
@@ -370,7 +376,7 @@ public class UIBuilder
 
     public enum Tab
     {
-        DEFAULT, OUTPUTS, OSCILLABSTRACT, SETTINGS, ABOUT
+        DEFAULT, OUTPUTS, OSCILLABSTRACT, SETTINGS, MIDI, ABOUT
     }
 
     private UIBuilder()

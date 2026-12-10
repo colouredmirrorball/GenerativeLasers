@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
 
@@ -29,6 +30,8 @@ import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.ildaviewer.oscillabstract.WorkspaceEdit;
+import be.cmbsoft.livecontrol.actions.FlashDisabledAction;
+import be.cmbsoft.livecontrol.actions.FlashEnabledAction;
 import be.cmbsoft.livecontrol.actions.ISimpleAction;
 import be.cmbsoft.livecontrol.actions.RecordingAddedAction;
 import be.cmbsoft.livecontrol.actions.ReplaceEffectAction;
@@ -40,7 +43,9 @@ import be.cmbsoft.livecontrol.fx.EffectType;
 import be.cmbsoft.livecontrol.fx.OscillabstractEffect;
 import be.cmbsoft.livecontrol.fx.Parameter;
 import be.cmbsoft.livecontrol.fx.TrivialEffect;
+import be.cmbsoft.livecontrol.midi.LiveMidiHost;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
+import be.cmbsoft.livecontrol.midi.MidiMapper;
 import be.cmbsoft.livecontrol.settings.ChannelAndNote;
 import be.cmbsoft.livecontrol.settings.MatrixRecording;
 import be.cmbsoft.livecontrol.settings.Settings;
@@ -56,6 +61,7 @@ import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
 import be.cmbsoft.livecontrol.ui.FileChooser;
 import be.cmbsoft.livecontrol.ui.MidiDevicesPanel;
+import be.cmbsoft.livecontrol.ui.MidiMappingPanel;
 import be.cmbsoft.livecontrol.ui.OutputAssignmentUI;
 import be.cmbsoft.livecontrol.ui.OutputConfigurationPanel;
 import be.cmbsoft.livecontrol.ui.RecordingsPanel;
@@ -70,6 +76,7 @@ import cmbsoft.cgui.widgets.GuiButton;
 import cmbsoft.cgui.widgets.GuiElement;
 import cmbsoft.cgui.widgets.GuiLinearLayout;
 import cmbsoft.cgui.widgets.GuiTabBar;
+import cmbsoft.cgui.widgets.GuiToggle;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import processing.core.PApplet;
@@ -89,8 +96,6 @@ import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 public class LiveControl extends PApplet implements GUIContainer, EffectConfiguratorContainer
 {
 
-
-    private static final int LAUNCHPAD_GRID_SIZE = 8;
     // How many "modify source" buttons exist; at least one per matrix row
     private              int modifySourceButtons = 0;
 
@@ -139,8 +144,14 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     // One playback toggle per recording, made as recordings are added
     private       RecordingsPanel recordingsPanel;
     private MidiDevicesPanel midiDevicesPanel;
-    private final Map<String, Parameter>          parameterMap   = new HashMap<>();
+    // Read on the MIDI threads (see MidiTargets) while sources and effects register parameters on the draw thread
+    private final Map<String, Parameter> parameterMap = new ConcurrentHashMap<>();
+    private final MidiTargets            midiTargets;
     private final MidiDeviceContainer             midiContainer;
+    private final MidiMapper             midiMapper;
+    private       MidiMappingPanel       midiMappingPanel;
+    // The flash mode toggle on the Play tab; MIDI and undo can change flash mode too, so it follows the matrix
+    private       GuiToggle              flashToggle;
     private final ProgramState                    oscState;
     public        PGraphics                       previousIcon;
     public        PGraphics                       nextIcon;
@@ -234,21 +245,20 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             outputManager::getSlotOutput);
         storeMatrixSize();
 
-        midiContainer = new MidiDeviceContainer();
-        matrix.addListener((i, j, matrix) ->
-        {
-            // The Launchpad has an 8x8 grid; cells beyond it have no pad to light up
-            if (i >= LAUNCHPAD_GRID_SIZE || j >= LAUNCHPAD_GRID_SIZE)
-            {
-                return;
-            }
-            // Here, i = 0 is the first note row, but Launchpad notes start at the bottom
-            int y = j % 8;
-            int x = 81 - y * i;
-            midiContainer.output(x, y, matrix);
-        });
-        midiContainer.setupMidi(settings, () -> new ControlHandler(this), () -> matrix);
         matrixRecorder = new MatrixRecorder(matrix, settings.getMatrixRecordings(), this::markSettingsChanged);
+        // The mapper decides what MIDI input does and lights up the controllers (see MidiMapper.updateFeedback())
+        midiContainer = new MidiDeviceContainer();
+        midiTargets = new MidiTargets(this);
+        midiMapper = new MidiMapper(settings, midiContainer, midiTargets, drawThreadTasks::add,
+            this::markSettingsChanged);
+        // Oscillabstract (its MIDI elements and scripts) gets all MIDI input too, and can send
+        LiveMidiHost oscillabstractMidi = new LiveMidiHost(midiContainer, midiMapper);
+        oscState.setMidi(oscillabstractMidi);
+        midiContainer.setupMidi(settings, (device, input) ->
+        {
+            oscillabstractMidi.onMidi(device, input);
+            midiMapper.onMidi(device, input);
+        });
     }
 
     public static void log(String what)
@@ -336,10 +346,32 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         parameterMap.put(name, parameter);
     }
 
-    @Override
-    public Parameter getController(int channel, int pitch)
+    private void buildDefaultSettings()
     {
-        return parameterMap.get(settings.getMidiMap().get(new ChannelAndNote(channel, pitch)));
+        Settings.EtherdreamOutputSettings etherdreamOutputSettings = new Settings.EtherdreamOutputSettings();
+        etherdreamOutputSettings.setAlias("D88039AAE23F");
+        etherdreamOutputSettings.setIntensity(0.2f);
+        settings.getEtherdreamOutputs().add(etherdreamOutputSettings);
+
+        SourceSettings ildaSource = new IldaFolderPlayerSourceWrapper.IldaFolderPlayerSettings(
+            "C:\\Users\\Florian\\ILDA\\Live");
+
+        SourceSettings audioSource = new AudioEffectsSourceWrapper.AudioEffectsSettings(0);
+        SourceSettings beamSource  = new BeamSourceWrapper.BeamSourceSettings(0);
+        // No Oscillabstract source by default: that would need a workspace, and there are none to start with
+        settings.setSources(new ArrayList<>(List.of(ildaSource, audioSource, beamSource)));
+
+        // The MIDI mappings follow from the devices: the mapper applies their presets (see MidiMapper.migrate())
+        settings.setMidiInputDevices(List.of("MIDIIN2 (Launchpad Pro)", "nanoKONTROL2"));
+        settings.setMidiOutputDevices(List.of("MIDIOUT3 (Launchpad Pro)"));
+    }
+
+    /**
+     * The parameter with that name, null if there's none (yet). Safe to call from any thread.
+     */
+    public Parameter getParameter(String name)
+    {
+        return parameterMap.get(name);
     }
 
     @Override
@@ -429,58 +461,82 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         updateProgramState();
     }
 
-    @Override
-    public void draw()
+    public List<String> getParameterNames()
     {
-        updateProgramState();
-        Runnable task;
-        while ((task = drawThreadTasks.poll()) != null) {
-            task.run();
-        }
-        autosaveSettings();
-        // While a selection dialog is open, hide the click from everything underneath it
-        boolean dialogClick = (sourceSelectionDialog.isOpen() || effectSelectionDialog.isOpen()) && mouseClicked;
-        if (dialogClick || oscModal != null) {
-            mouseClicked = false;
-        }
-        background(uiConfig.getBackgroundColor());
-        if (prevWidth != width || prevHeight != height)
-        {
-            prevWidth = width;
-            prevHeight = height;
-            sizeOscillabstractPanel();
-        }
+        return new ArrayList<>(parameterMap.keySet());
+    }
 
-        // On its own tab, drawOscillabstract() runs and draws the workspaces. Everywhere else they still have to run,
-        // or Oscillabstract sources freeze in the matrix.
-        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT)
-        {
-            processOscillabstract();
-        }
-        processLasers();
+    @Override
+    public void setup()
+    {
+        surface.setResizable(true);
 
-        switch (activeTab)
+        drop = new SDrop(this);
+        initialiseState(oscState, this, "Arial", drop);
+        oscState.setModalHandler(this::showModal);
+        // Used by the frame selection modal of Oscisources, which calls it on the draw thread
+        oscState.setFrameCatalogHandler(new ProgramState.FrameCatalogHandler()
         {
-            case DEFAULT -> drawDefault();
-            case OUTPUTS -> drawOutputs();
-            case OSCILLABSTRACT -> drawOscillabstract();
-            case SETTINGS -> drawSettings();
-            case ABOUT -> drawAbout();
-        }
-        gui.update();
-        // Only a click that happened while the dialog was already open reaches it; this keeps the click that opened
-        // it from immediately counting as a click outside the panel.
-        mouseClicked = dialogClick;
-        sourceSelectionDialog.draw(g);
-        effectSelectionDialog.draw(g);
-        drawOscillabstractModal();
-        mouseClicked = false;
-        mouseReleased = false;
-        mouseDragged = false;
+            @Override
+            public void chooseIldaFile(Consumer<File> onChosen)
+            {
+                FileChooser.open("Load an ILDA file", "ILDA files", "ild", lastIldaDirectory, file ->
+                {
+                    lastIldaDirectory = file.getParentFile();
+                    onChosen.accept(file);
+                });
+            }
 
-        textFont(getFont(12));
-        fill(255);
-        text("FPS: " + (int) frameRate, width - 210, 10);
+            @Override
+            public void loadIldaFile(File file)
+            {
+                addOscillabstractFile(file);
+            }
+
+            @Override
+            public void clearFrames()
+            {
+                clearOscillabstractFiles();
+            }
+        });
+        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
+        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
+        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
+        // user
+        oscillabstract = new Oscillabstract();
+        oscillabstract.setEditListener(edit -> recordAction(workspaceEditAction(edit)));
+
+        outputManager.loadFromSettings();
+
+        audioProcessor = new AudioProcessor(this, settings.getAudioInputDevice());
+        loadSourcesFromSettings();
+        loadEffectsFromSettings();
+
+        gui = new GUI(this);
+        // UI
+
+        uiConfig = new UIConfig(this);
+        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("next").orElse(new PShape()));
+        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("previous").orElse(new PShape()));
+        tabBar = buildUI(gui, this);
+        recordingsPanel = new RecordingsPanel(this);
+        midiDevicesPanel = new MidiDevicesPanel(this, midiContainer);
+        midiMappingPanel = new MidiMappingPanel(this, midiMapper, midiTargets, midiContainer);
+        outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
+        outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
+            UIBuilder.Tab.OUTPUTS.ordinal());
+        ensureModifySourceButtons();
+        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
+        sourceSelectionDialog = new SourceSelectionDialog(this);
+        effectSelectionDialog = new EffectSelectionDialog(this);
+        prevWidth = width;
+        prevHeight = height;
+        activateTab(UIBuilder.Tab.DEFAULT);
+        matrix.enable(0, 4);
+        sizeOscillabstractPanel();
+        hint(ENABLE_DEPTH_TEST);
     }
 
     /**
@@ -579,75 +635,61 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     @Override
-    public void setup()
+    public void draw()
     {
-        surface.setResizable(true);
-
-        drop = new SDrop(this);
-        initialiseState(oscState, this, "Arial", drop);
-        oscState.setModalHandler(this::showModal);
-        // Used by the frame selection modal of Oscisources, which calls it on the draw thread
-        oscState.setFrameCatalogHandler(new ProgramState.FrameCatalogHandler()
+        updateProgramState();
+        Runnable task;
+        while ((task = drawThreadTasks.poll()) != null) {
+            task.run();
+        }
+        autosaveSettings();
+        // While a selection dialog is open, hide the click from everything underneath it
+        boolean dialogClick = (sourceSelectionDialog.isOpen() || effectSelectionDialog.isOpen()) && mouseClicked;
+        if (dialogClick || oscModal != null) {
+            mouseClicked = false;
+        }
+        background(uiConfig.getBackgroundColor());
+        if (prevWidth != width || prevHeight != height)
         {
-            @Override
-            public void chooseIldaFile(Consumer<File> onChosen)
-            {
-                FileChooser.open("Load an ILDA file", "ILDA files", "ild", lastIldaDirectory, file ->
-                {
-                    lastIldaDirectory = file.getParentFile();
-                    onChosen.accept(file);
-                });
-            }
+            prevWidth = width;
+            prevHeight = height;
+            sizeOscillabstractPanel();
+        }
 
-            @Override
-            public void loadIldaFile(File file)
-            {
-                addOscillabstractFile(file);
-            }
+        // On its own tab, drawOscillabstract() runs and draws the workspaces. Everywhere else they still have to run,
+        // or Oscillabstract sources freeze in the matrix.
+        if (activeTab != UIBuilder.Tab.OSCILLABSTRACT)
+        {
+            processOscillabstract();
+        }
+        processLasers();
+        midiMapper.updateFeedback();
+        flashToggle.setState(matrix.isFlashMode());
 
-            @Override
-            public void clearFrames()
-            {
-                clearOscillabstractFiles();
-            }
-        });
-        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
-        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
-        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
-        // user
-        oscillabstract = new Oscillabstract();
-        oscillabstract.setEditListener(edit -> recordAction(workspaceEditAction(edit)));
+        switch (activeTab)
+        {
+            case DEFAULT -> drawDefault();
+            case OUTPUTS -> drawOutputs();
+            case OSCILLABSTRACT -> drawOscillabstract();
+            case SETTINGS -> drawSettings();
+            case MIDI -> midiMappingPanel.draw();
+            case ABOUT -> drawAbout();
+        }
+        gui.update();
+        // Only a click that happened while the dialog was already open reaches it; this keeps the click that opened
+        // it from immediately counting as a click outside the panel.
+        mouseClicked = dialogClick;
+        sourceSelectionDialog.draw(g);
+        effectSelectionDialog.draw(g);
+        drawOscillabstractModal();
+        drawMidiLearnBanner();
+        mouseClicked = false;
+        mouseReleased = false;
+        mouseDragged = false;
 
-        outputManager.loadFromSettings();
-
-        audioProcessor = new AudioProcessor(this, settings.getAudioInputDevice());
-        loadSourcesFromSettings();
-        loadEffectsFromSettings();
-
-        gui = new GUI(this);
-        // UI
-
-        uiConfig = new UIConfig(this);
-        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("next").orElse(new PShape()));
-        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("previous").orElse(new PShape()));
-        tabBar = buildUI(gui, this);
-        recordingsPanel = new RecordingsPanel(this);
-        midiDevicesPanel = new MidiDevicesPanel(this, midiContainer);
-        outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
-        outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
-            UIBuilder.Tab.OUTPUTS.ordinal());
-        ensureModifySourceButtons();
-        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
-        sourceSelectionDialog = new SourceSelectionDialog(this);
-        effectSelectionDialog = new EffectSelectionDialog(this);
-        prevWidth = width;
-        prevHeight = height;
-        activateTab(UIBuilder.Tab.DEFAULT);
-        matrix.enable(0, 4);
-        sizeOscillabstractPanel();
-        hint(ENABLE_DEPTH_TEST);
+        textFont(getFont(12));
+        fill(255);
+        text("FPS: " + (int) frameRate, width - 210, 10);
     }
 
     private void drawOutputs()
@@ -656,32 +698,32 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         outputConfigurationPanel.draw();
     }
 
-    @Override
-    public void mouseWheel(MouseEvent event)
+    /**
+     * While a MIDI control is being learned, says so at the bottom of the window, on every tab.
+     */
+    private void drawMidiLearnBanner()
     {
-        if (oscModal instanceof AudioInputModal audioInputModal)
+        String target = midiMapper.getLearningTarget();
+        if (target == null)
         {
-            audioInputModal.mouseWheel(event.getCount());
+            return;
         }
-        if (oscModal == null)
-        {
-            // Scrolls lists under the mouse, like the workspace list
-            gui.mouseWheel(event.getCount());
-        }
-        if (activeTab == UIBuilder.Tab.DEFAULT && oscModal == null)
-        {
-            recordingsPanel.mouseWheel(event.getCount());
-        }
-        if (activeTab == UIBuilder.Tab.SETTINGS && oscModal == null)
-        {
-            midiDevicesPanel.mouseWheel(event.getCount());
-        }
-        // Zoom the Oscillabstract workspace around the mouse
-        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
-        {
-            updateProgramState();
-            oscillabstract.mouseWheel(oscState, event.getCount());
-        }
+        String message = "MIDI learn: press or move a control for \"" + midiTargets.describe(target)
+            + "\". Backspace cancels.";
+        textFont(getFont(22));
+        float bannerWidth  = textWidth(message) + 40;
+        float bannerHeight = 48;
+        float x            = (width - bannerWidth) / 2;
+        float y            = height - bannerHeight - 16;
+        strokeWeight(2);
+        stroke(uiConfig.getActiveColor());
+        fill(uiConfig.getIdleColor());
+        rect(x, y, bannerWidth, bannerHeight, 6);
+        strokeWeight(1);
+        fill(uiConfig.getFontColor());
+        textAlign(CENTER, CENTER);
+        text(message, width / 2f, y + bannerHeight / 2);
+        textAlign(LEFT, BASELINE);
     }
 
     /**
@@ -783,20 +825,34 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     @Override
-    public void keyPressed()
+    public void mouseWheel(MouseEvent event)
     {
-        if (key == ESC)
+        if (oscModal instanceof AudioInputModal audioInputModal)
         {
-            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
-            closeSelectionDialogs();
-            closeOscillabstractModal();
-            outputManager.haltAll();
-            //TODO: maybe also consider disabling all active effects and sources
-            key = 0;
+            audioInputModal.mouseWheel(event.getCount());
         }
-        else
+        if (oscModal == null)
         {
-            handleUndoShortcut();
+            // Scrolls lists under the mouse, like the workspace list
+            gui.mouseWheel(event.getCount());
+        }
+        if (activeTab == UIBuilder.Tab.DEFAULT && oscModal == null)
+        {
+            recordingsPanel.mouseWheel(event.getCount());
+        }
+        if (activeTab == UIBuilder.Tab.SETTINGS && oscModal == null)
+        {
+            midiDevicesPanel.mouseWheel(event.getCount());
+        }
+        if (activeTab == UIBuilder.Tab.MIDI && oscModal == null)
+        {
+            midiMappingPanel.mouseWheel(event.getCount());
+        }
+        // Zoom the Oscillabstract workspace around the mouse
+        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
+        {
+            updateProgramState();
+            oscillabstract.mouseWheel(oscState, event.getCount());
         }
     }
 
@@ -993,14 +1049,28 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    public void activateTab(UIBuilder.Tab tab)
+    @Override
+    public void keyPressed()
     {
-        closeSelectionDialogs();
-        closeOscillabstractModal();
-        this.activeTab = tab;
-        if (tab == UIBuilder.Tab.OSCILLABSTRACT)
+        if (key == ESC)
         {
-            initOscillabstract();
+            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
+            closeSelectionDialogs();
+            closeOscillabstractModal();
+            midiMapper.cancelLearning();
+            outputManager.haltAll();
+            //TODO: maybe also consider disabling all active effects and sources
+            key = 0;
+        }
+        else if (key == BACKSPACE && midiMapper.getLearningTarget() != null
+            && (oscillabstract == null || !oscillabstract.isTyping()))
+        {
+            // Not Esc: that also halts the lasers
+            midiMapper.cancelLearning();
+        }
+        else
+        {
+            handleUndoShortcut();
         }
     }
 
@@ -1180,29 +1250,20 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         oscModal = modal;
     }
 
-    private void buildDefaultSettings()
+    public void activateTab(UIBuilder.Tab tab)
     {
-        Settings.EtherdreamOutputSettings etherdreamOutputSettings = new Settings.EtherdreamOutputSettings();
-        etherdreamOutputSettings.setAlias("D88039AAE23F");
-        etherdreamOutputSettings.setIntensity(0.2f);
-        settings.getEtherdreamOutputs().add(etherdreamOutputSettings);
-
-        SourceSettings ildaSource = new IldaFolderPlayerSourceWrapper.IldaFolderPlayerSettings(
-            "C:\\Users\\Florian\\ILDA\\Live");
-
-        SourceSettings audioSource = new AudioEffectsSourceWrapper.AudioEffectsSettings(0);
-        SourceSettings beamSource  = new BeamSourceWrapper.BeamSourceSettings(0);
-        // No Oscillabstract source by default: that would need a workspace, and there are none to start with
-        settings.setSources(new ArrayList<>(List.of(ildaSource, audioSource, beamSource)));
-
-        settings.setMidiInputDevices(List.of("MIDIIN2 (Launchpad Pro)", "nanoKONTROL2"));
-        settings.setMidiOutputDevices(List.of("MIDIOUT3 (Launchpad Pro)"));
-
-        settings.getMidiMap().put(new ChannelAndNote(1, 12), "waveformHue");
-        settings.getMidiMap().put(new ChannelAndNote(0, 0), "Playback speed");
-        settings.getMidiMap().put(new ChannelAndNote(0, 32), "Beam one");
-        settings.getMidiMap().put(new ChannelAndNote(0, 48), "Beam two");
-        settings.getMidiMap().put(new ChannelAndNote(0, 64), "Beam three");
+        closeSelectionDialogs();
+        closeOscillabstractModal();
+        this.activeTab = tab;
+        if (tab == UIBuilder.Tab.OSCILLABSTRACT)
+        {
+            initOscillabstract();
+        }
+        if (tab == UIBuilder.Tab.MIDI)
+        {
+            // Presets saved or copied into the presets folder since show up
+            midiMapper.reloadPresets();
+        }
     }
 
     private void drawOscillabstract()
@@ -1657,6 +1718,109 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     public void setFlash(boolean b)
     {
         matrix.setFlashMode(b);
+    }
+
+    public void setFlashToggle(GuiToggle flashToggle)
+    {
+        this.flashToggle = flashToggle;
+    }
+
+    /**
+     * Switches flash mode, undoably, like the toggle on the Play tab.
+     */
+    public void toggleFlashMode()
+    {
+        doAction(matrix.isFlashMode() ? new FlashDisabledAction(this) : new FlashEnabledAction(this));
+    }
+
+    /**
+     * Starts recording the matrix, or stops and stores the recording, like the record button on the Play tab.
+     */
+    public void toggleRecording()
+    {
+        if (matrixRecorder.isRecording())
+        {
+            stopRecording();
+        }
+        else
+        {
+            matrixRecorder.startRecording();
+        }
+    }
+
+    /**
+     * Plays a recording, or stops it when it's playing, like clicking it on the Play tab.
+     */
+    public void toggleRecordingPlayback(int index)
+    {
+        if (matrixRecorder.isPlaying(index))
+        {
+            matrixRecorder.stop(index);
+        }
+        else
+        {
+            matrixRecorder.play(index, millis());
+        }
+    }
+
+    /**
+     * Stops all lasers, like Esc.
+     */
+    public void haltAll()
+    {
+        outputManager.haltAll();
+        log("Halted all outputs");
+    }
+
+    /**
+     * Sets the intensity of the output in a matrix output slot, if there's one, and remembers it.
+     */
+    public void setSlotIntensity(int slot, float intensity)
+    {
+        if (slot < 0 || slot >= outputManager.getSlots().size())
+        {
+            return;
+        }
+        String id = outputManager.getSlot(slot);
+        if (id != null)
+        {
+            outputManager.setIntensity(id, intensity);
+            markSettingsChanged();
+        }
+    }
+
+    public OutputManager getOutputManager()
+    {
+        return outputManager;
+    }
+
+    public MidiMapper getMidiMapper()
+    {
+        return midiMapper;
+    }
+
+    /**
+     * Maps the next MIDI control that's pressed or moved to a target, see {@link MidiMapper#startLearning(String)}.
+     */
+    public void learnMidi(String target)
+    {
+        // Asking again for the same target cancels, e.g. right-clicking the same cell twice
+        if (target.equals(midiMapper.getLearningTarget()))
+        {
+            midiMapper.cancelLearning();
+        }
+        else
+        {
+            midiMapper.startLearning(target);
+        }
+    }
+
+    /**
+     * Runs work on the draw thread, at the start of the next frame. Safe to call from any thread.
+     */
+    public void runOnDrawThread(Runnable task)
+    {
+        drawThreadTasks.add(task);
     }
 
     public ProgramState getOscState()
