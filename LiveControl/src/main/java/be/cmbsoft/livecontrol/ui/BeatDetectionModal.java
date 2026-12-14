@@ -22,8 +22,8 @@ public class BeatDetectionModal extends Modal
 {
     private static final int    LABEL_WIDTH     = 230;
     private static final int    SLIDER_X        = LABEL_WIDTH;
+    private static final int SLIDER_WIDTH = 420;
     private static final int    VALUE_X         = SLIDER_X + SLIDER_WIDTH + 20;
-    private static final int    SLIDER_WIDTH    = 420;
     private static final int    VALUE_WIDTH     = 110;
     private static final int    ROW_HEIGHT      = 26;
     private static final int    ROW_STEP        = ROW_HEIGHT + 8;

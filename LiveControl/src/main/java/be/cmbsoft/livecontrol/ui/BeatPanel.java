@@ -20,10 +20,10 @@ public class BeatPanel
     public static final  int  WIDTH        = 276;
     private static final int  TEMPO_HEIGHT = 52;
     private static final int  LIGHTS_TOP   = TOP + TEMPO_HEIGHT + 6;
-    private static final int  ROW1_TOP     = LIGHTS_TOP + LIGHT_HEIGHT + 12;
-    private static final int  ROW2_TOP     = ROW1_TOP + ROW_HEIGHT + 8;
     private static final int  LIGHT_HEIGHT = 22;
     private static final int  ROW_HEIGHT   = 48;
+    private static final int ROW1_TOP = LIGHTS_TOP + LIGHT_HEIGHT + 12;
+    private static final int ROW2_TOP = ROW1_TOP + ROW_HEIGHT + 8;
     public static final  int  BOTTOM       = ROW2_TOP + ROW_HEIGHT;
     private static final int  GAP          = 8;
     private static final int  WIDE         = 132;
