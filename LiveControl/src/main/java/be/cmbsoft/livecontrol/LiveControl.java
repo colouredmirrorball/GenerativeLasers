@@ -51,6 +51,7 @@ import be.cmbsoft.livecontrol.actions.ISimpleAction;
 import be.cmbsoft.livecontrol.actions.RecordingAddedAction;
 import be.cmbsoft.livecontrol.actions.ReplaceEffectAction;
 import be.cmbsoft.livecontrol.actions.ReplaceSourceAction;
+import be.cmbsoft.livecontrol.beat.BeatClock;
 import be.cmbsoft.livecontrol.fx.Effect;
 import be.cmbsoft.livecontrol.fx.EffectConfigurator;
 import be.cmbsoft.livecontrol.fx.EffectConfiguratorContainer;
@@ -61,6 +62,7 @@ import be.cmbsoft.livecontrol.fx.TrivialEffect;
 import be.cmbsoft.livecontrol.midi.LiveMidiHost;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
 import be.cmbsoft.livecontrol.midi.MidiMapper;
+import be.cmbsoft.livecontrol.settings.BeatSettings;
 import be.cmbsoft.livecontrol.settings.MatrixRecording;
 import be.cmbsoft.livecontrol.settings.Settings;
 import be.cmbsoft.livecontrol.settings.SettingsLoader;
@@ -73,6 +75,8 @@ import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
 import be.cmbsoft.livecontrol.ui.AudioInputModal;
+import be.cmbsoft.livecontrol.ui.BeatDetectionModal;
+import be.cmbsoft.livecontrol.ui.BeatPanel;
 import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
 import be.cmbsoft.livecontrol.ui.FileChooser;
@@ -82,6 +86,7 @@ import be.cmbsoft.livecontrol.ui.OutputAssignmentUI;
 import be.cmbsoft.livecontrol.ui.OutputConfigurationPanel;
 import be.cmbsoft.livecontrol.ui.RecordingsPanel;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
+import be.cmbsoft.livecontrol.ui.TimeSignatureModal;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
 import be.cmbsoft.livecontrol.ui.UIConfig;
 import cmbsoft.cgui.actions.IAction;
@@ -158,6 +163,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final MatrixRecorder  matrixRecorder;
     // One playback toggle per recording, made as recordings are added
     private       RecordingsPanel recordingsPanel;
+    // The tempo: the BPM panel of the Play tab shows it, Oscillabstract follows it
+    private final BeatClock beatClock;
+    private       BeatPanel beatPanel;
     private MidiDevicesPanel midiDevicesPanel;
     // Read on the MIDI threads (see MidiTargets) while sources and effects register parameters on the draw thread
     private final Map<String, Parameter> parameterMap = new ConcurrentHashMap<>();
@@ -275,6 +283,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         artNetReceiver = new ArtNetReceiver();
         listenForArtNet();
         oscState.setArtNet(artNetReceiver);
+        // And the tempo clock
+        beatClock = new BeatClock(settings.getBeat());
+        oscState.setBeat(beatClock);
     }
 
     public static void log(String what)
@@ -444,22 +455,80 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     @Override
-    public void mousePressed()
+    public void setup()
     {
-        updateProgramState();
-        suppressNextClick = false;
+        surface.setResizable(true);
 
-        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
+        drop = new SDrop(this);
+        initialiseState(oscState, this, "Arial", drop);
+        oscState.setModalHandler(this::showModal);
+        // Used by the frame selection modal of Oscisources, which calls it on the draw thread
+        oscState.setFrameCatalogHandler(new ProgramState.FrameCatalogHandler()
         {
-            try
+            @Override
+            public void chooseIldaFile(Consumer<File> onChosen)
             {
-                oscillabstract.mousePressed(oscState);
+                FileChooser.open("Load an ILDA file", "ILDA files", "ild", lastIldaDirectory, file ->
+                {
+                    lastIldaDirectory = file.getParentFile();
+                    onChosen.accept(file);
+                });
             }
-            catch (Exception e)
+
+            @Override
+            public void loadIldaFile(File file)
             {
-                error("Error when processing mouse press in Oscillabstract workspace!", e);
+                addOscillabstractFile(file);
             }
-        }
+
+            @Override
+            public void clearFrames()
+            {
+                clearOscillabstractFiles();
+            }
+        });
+        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
+        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
+        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
+        // user
+        oscillabstract = new Oscillabstract();
+        oscillabstract.setEditListener(edit -> recordAction(workspaceEditAction(edit)));
+        // Keyboard and mouse for External signal elements, but not what's typed in a number box
+        oscState.getUserInput().attach(this);
+        oscState.getUserInput().setIgnoreKeys(() -> oscillabstract.isTyping());
+
+        outputManager.loadFromSettings();
+
+        audioProcessor = new AudioProcessor(this, settings.getAudioInputDevice());
+        loadSourcesFromSettings();
+        loadEffectsFromSettings();
+
+        gui = new GUI(this);
+        // UI
+
+        uiConfig = new UIConfig(this);
+        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("next").orElse(new PShape()));
+        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("previous").orElse(new PShape()));
+        tabBar = buildUI(gui, this);
+        recordingsPanel = new RecordingsPanel(this);
+        beatPanel = new BeatPanel(this, beatClock);
+        midiDevicesPanel = new MidiDevicesPanel(this, midiContainer);
+        midiMappingPanel = new MidiMappingPanel(this, midiMapper, midiTargets, midiContainer);
+        outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
+        outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
+            UIBuilder.Tab.OUTPUTS.ordinal());
+        ensureModifySourceButtons();
+        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
+        sourceSelectionDialog = new SourceSelectionDialog(this);
+        effectSelectionDialog = new EffectSelectionDialog(this);
+        prevWidth = width;
+        prevHeight = height;
+        activateTab(UIBuilder.Tab.DEFAULT);
+        matrix.enable(0, 4);
+        sizeOscillabstractPanel();
+        hint(ENABLE_DEPTH_TEST);
     }
 
     private void processLasers()
@@ -584,12 +653,6 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return matrixRecorder;
     }
 
-    private void drawDefault()
-    {
-        matrix.display(this);
-        recordingsPanel.draw();
-    }
-
     @Override
     public void draw()
     {
@@ -598,6 +661,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         while ((task = drawThreadTasks.poll()) != null) {
             task.run();
         }
+        // Before Oscillabstract runs, so it sees the beat of this frame
+        beatClock.update(audioProcessor.getSampleTap());
         autosaveSettings();
         // While a selection dialog is open, hide the click from everything underneath it
         boolean dialogClick = (sourceSelectionDialog.isOpen() || effectSelectionDialog.isOpen()) && mouseClicked;
@@ -646,6 +711,29 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         textFont(getFont(12));
         fill(255);
         text("FPS: " + (int) frameRate, width - 210, 10);
+    }
+
+    @Override
+    public void mousePressed()
+    {
+        updateProgramState();
+        suppressNextClick = false;
+
+        if (activeTab == UIBuilder.Tab.DEFAULT && oscModal == null && !pressBlockedByModal)
+        {
+            beatPanel.mousePressed(eventTime(mouseEvent == null ? 0 : mouseEvent.getMillis()));
+        }
+        if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
+        {
+            try
+            {
+                oscillabstract.mousePressed(oscState);
+            }
+            catch (Exception e)
+            {
+                error("Error when processing mouse press in Oscillabstract workspace!", e);
+            }
+        }
     }
 
     private void drawOutputs()
@@ -795,6 +883,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         if (activeTab == UIBuilder.Tab.DEFAULT && oscModal == null)
         {
             recordingsPanel.mouseWheel(event.getCount());
+            beatPanel.mouseWheel(event.getCount(), event.isShiftDown());
         }
         if (activeTab == UIBuilder.Tab.SETTINGS && oscModal == null)
         {
@@ -880,79 +969,36 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     @Override
-    public void setup()
+    public void keyPressed()
     {
-        surface.setResizable(true);
-
-        drop = new SDrop(this);
-        initialiseState(oscState, this, "Arial", drop);
-        oscState.setModalHandler(this::showModal);
-        // Used by the frame selection modal of Oscisources, which calls it on the draw thread
-        oscState.setFrameCatalogHandler(new ProgramState.FrameCatalogHandler()
+        if (key == ESC)
         {
-            @Override
-            public void chooseIldaFile(Consumer<File> onChosen)
-            {
-                FileChooser.open("Load an ILDA file", "ILDA files", "ild", lastIldaDirectory, file ->
-                {
-                    lastIldaDirectory = file.getParentFile();
-                    onChosen.accept(file);
-                });
-            }
-
-            @Override
-            public void loadIldaFile(File file)
-            {
-                addOscillabstractFile(file);
-            }
-
-            @Override
-            public void clearFrames()
-            {
-                clearOscillabstractFiles();
-            }
-        });
-        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
-        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
-        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
-        // user
-        oscillabstract = new Oscillabstract();
-        oscillabstract.setEditListener(edit -> recordAction(workspaceEditAction(edit)));
-        // Keyboard and mouse for External signal elements, but not what's typed in a number box
-        oscState.getUserInput().attach(this);
-        oscState.getUserInput().setIgnoreKeys(() -> oscillabstract.isTyping());
-
-        outputManager.loadFromSettings();
-
-        audioProcessor = new AudioProcessor(this, settings.getAudioInputDevice());
-        loadSourcesFromSettings();
-        loadEffectsFromSettings();
-
-        gui = new GUI(this);
-        // UI
-
-        uiConfig = new UIConfig(this);
-        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("next").orElse(new PShape()));
-        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("previous").orElse(new PShape()));
-        tabBar = buildUI(gui, this);
-        recordingsPanel = new RecordingsPanel(this);
-        midiDevicesPanel = new MidiDevicesPanel(this, midiContainer);
-        midiMappingPanel = new MidiMappingPanel(this, midiMapper, midiTargets, midiContainer);
-        outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
-        outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
-            UIBuilder.Tab.OUTPUTS.ordinal());
-        ensureModifySourceButtons();
-        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
-        sourceSelectionDialog = new SourceSelectionDialog(this);
-        effectSelectionDialog = new EffectSelectionDialog(this);
-        prevWidth = width;
-        prevHeight = height;
-        activateTab(UIBuilder.Tab.DEFAULT);
-        matrix.enable(0, 4);
-        sizeOscillabstractPanel();
-        hint(ENABLE_DEPTH_TEST);
+            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
+            closeSelectionDialogs();
+            closeOscillabstractModal();
+            midiMapper.cancelLearning();
+            outputManager.haltAll();
+            //TODO: maybe also consider disabling all active effects and sources
+            key = 0;
+        }
+        else if (key == BACKSPACE && midiMapper.getLearningTarget() != null
+            && (oscillabstract == null || !oscillabstract.isTyping()))
+        {
+            // Not Esc: that also halts the lasers
+            midiMapper.cancelLearning();
+        }
+        else if (oscModal instanceof BeatDetectionModal beatModal && beatModal.isWaitingForKey())
+        {
+            beatModal.keyTyped(key);
+        }
+        else if (isTapKey())
+        {
+            tapTempo(eventTime(keyEvent.getMillis()));
+        }
+        else
+        {
+            handleUndoShortcut();
+        }
     }
 
     private void closeSelectionDialogs()
@@ -1256,29 +1302,111 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
-    @Override
-    public void keyPressed()
+    /**
+     * Whether the key that was pressed is the tap key of the BPM panel. Not while typing (in Oscillabstract or a
+     * dialog), with Ctrl, Alt or Cmd, or when the key repeats because it's held down.
+     */
+    private boolean isTapKey()
     {
-        if (key == ESC)
+        String tapKey = settings.getBeat().getTapKey();
+        if (tapKey == null || tapKey.isEmpty() || key == CODED || keyEvent == null || oscModal != null
+            || (oscillabstract != null && oscillabstract.isTyping()))
         {
-            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
-            closeSelectionDialogs();
-            closeOscillabstractModal();
-            midiMapper.cancelLearning();
-            outputManager.haltAll();
-            //TODO: maybe also consider disabling all active effects and sources
-            key = 0;
+            return false;
         }
-        else if (key == BACKSPACE && midiMapper.getLearningTarget() != null
-            && (oscillabstract == null || !oscillabstract.isTyping()))
+        if (keyEvent.isControlDown() || keyEvent.isMetaDown() || keyEvent.isAltDown()
+            || keyEvent.isAutoRepeat())
         {
-            // Not Esc: that also halts the lasers
-            midiMapper.cancelLearning();
+            return false;
         }
-        else
+        return Character.toUpperCase(key) == Character.toUpperCase(tapKey.charAt(0));
+    }
+
+    /**
+     * Taps the tempo, see {@link BeatClock#tap(long)}.
+     *
+     * @param time when the tap happened, in {@link System#nanoTime()}
+     */
+    public void tapTempo(long time)
+    {
+        beatClock.tap(time);
+        markSettingsChanged();
+    }
+
+    /**
+     * When an input event happened, in {@link System#nanoTime()}: Processing hands events over at the start of the
+     * next frame, which is too late for tapping a tempo.
+     *
+     * @param millis the event's time, in {@link System#currentTimeMillis()}
+     */
+    private static long eventTime(long millis)
+    {
+        long now   = System.nanoTime();
+        long delay = System.currentTimeMillis() - millis;
+        // An event time that's off (another clock, or none) counts as now
+        return delay > 0 && delay < 200 ? now - delay * 1_000_000L : now;
+    }
+
+    private void drawDefault()
+    {
+        matrix.display(this);
+        beatPanel.draw();
+        recordingsPanel.draw();
+    }
+
+    /**
+     * The tempo clock, which Oscillabstract and the BPM panel follow.
+     */
+    public BeatClock getBeatClock()
+    {
+        return beatClock;
+    }
+
+    public BeatSettings getBeatSettings()
+    {
+        return settings.getBeat();
+    }
+
+    public void halveTempo()
+    {
+        beatClock.halve();
+        markSettingsChanged();
+    }
+
+    public void doubleTempo()
+    {
+        beatClock.doubleTempo();
+        markSettingsChanged();
+    }
+
+    public void setTempo(double bpm)
+    {
+        beatClock.setBpm(bpm);
+        markSettingsChanged();
+    }
+
+    /**
+     * Switches between following the tapped tempo (manual) and the beat of the audio input (auto).
+     */
+    public void toggleBeatMode()
+    {
+        beatClock.setAuto(!beatClock.isAuto());
+        log("Tempo: " + (beatClock.isAuto() ? "auto, following the audio input" : "manual"));
+        markSettingsChanged();
+    }
+
+    public void chooseTimeSignature()
+    {
+        showModal(new TimeSignatureModal(beatClock.getBeatsPerBar(), beatClock.getBeatUnit(), (beats, unit) ->
         {
-            handleUndoShortcut();
-        }
+            beatClock.setTimeSignature(beats, unit);
+            markSettingsChanged();
+        }));
+    }
+
+    public void configureBeatDetection()
+    {
+        showModal(new BeatDetectionModal(beatClock, settings.getBeat(), this::markSettingsChanged));
     }
 
     private @NotNull Optional<PShape> loadIconShape(String key)

@@ -74,6 +74,15 @@ public class MidiTargets implements MidiMapper.Targets
                     parent.runOnDrawThread(() -> parent.setSlotIntensity(slot[0], input.value() / 127f));
                 }
             }
+            case MidiTarget.BPM_TAP ->
+            {
+                // The time it came in, not when the draw thread gets to it
+                long time = System.nanoTime();
+                if (changed && input.isPressed())
+                {
+                    parent.runOnDrawThread(() -> parent.tapTempo(time));
+                }
+            }
             default ->
             {
                 // Buttons: act on the press
@@ -95,6 +104,9 @@ public class MidiTargets implements MidiMapper.Targets
             case MidiTarget.UNDO -> parent.undo();
             case MidiTarget.REDO -> parent.redo();
             case MidiTarget.HALT -> parent.haltAll();
+            case MidiTarget.BPM_HALVE -> parent.halveTempo();
+            case MidiTarget.BPM_DOUBLE -> parent.doubleTempo();
+            case MidiTarget.BPM_AUTO -> parent.toggleBeatMode();
             case MidiTarget.SOURCE_NEXT -> withRow(target, matrix::nextSource);
             case MidiTarget.SOURCE_PREVIOUS -> withRow(target, matrix::previousSource);
             case MidiTarget.RECORDING ->
@@ -131,6 +143,9 @@ public class MidiTargets implements MidiMapper.Targets
             }
             case MidiTarget.FLASH -> matrix.isFlashMode();
             case MidiTarget.RECORD -> parent.getMatrixRecorder().isRecording();
+            case MidiTarget.BPM_AUTO -> parent.getBeatClock().isAuto();
+            // Blinks along with the beat
+            case MidiTarget.BPM_TAP -> parent.getBeatClock().getState().phase() < 0.25;
             case MidiTarget.RECORDING ->
             {
                 int[] index = MidiTarget.numbers(target, 1);
@@ -151,6 +166,10 @@ public class MidiTargets implements MidiMapper.Targets
             case MidiTarget.UNDO -> "Undo";
             case MidiTarget.REDO -> "Redo";
             case MidiTarget.HALT -> "Halt all outputs";
+            case MidiTarget.BPM_TAP -> "Tap tempo";
+            case MidiTarget.BPM_HALVE -> "Halve tempo";
+            case MidiTarget.BPM_DOUBLE -> "Double tempo";
+            case MidiTarget.BPM_AUTO -> "Switch manual/auto tempo";
             case MidiTarget.CELL ->
             {
                 int[] cell = MidiTarget.numbers(target, 2);
@@ -216,6 +235,8 @@ public class MidiTargets implements MidiMapper.Targets
         List<Group> groups = new ArrayList<>();
         groups.add(new Group("Actions", List.of(MidiTarget.FLASH, MidiTarget.RECORD, MidiTarget.UNDO, MidiTarget.REDO,
             MidiTarget.HALT)));
+        groups.add(new Group("Tempo", List.of(MidiTarget.BPM_TAP, MidiTarget.BPM_HALVE, MidiTarget.BPM_DOUBLE,
+            MidiTarget.BPM_AUTO)));
 
         List<String> cells = new ArrayList<>();
         for (int row = 0; row < matrix.getRows(); row++)

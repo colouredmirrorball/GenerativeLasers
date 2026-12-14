@@ -11,6 +11,8 @@ package be.cmbsoft.livecontrol.midi;
  *     source.</li>
  *     <li>{@code recording:<index>}: plays or stops a recording.</li>
  *     <li>{@code flash}, {@code record}, {@code undo}, {@code redo}, {@code halt}: buttons, see the constants.</li>
+ *     <li>{@code bpm-tap}, {@code bpm-halve}, {@code bpm-double}, {@code bpm-auto}: the BPM panel: tap the tempo,
+ *     halve or double it, switch between manual and auto mode.</li>
  * </ul>
  * Rows, columns, slots and indices count from 0.
  */
@@ -21,6 +23,11 @@ public final class MidiTarget
     public static final String UNDO   = "undo";
     public static final String REDO   = "redo";
     public static final String HALT   = "halt";
+
+    public static final String BPM_TAP    = "bpm-tap";
+    public static final String BPM_HALVE  = "bpm-halve";
+    public static final String BPM_DOUBLE = "bpm-double";
+    public static final String BPM_AUTO   = "bpm-auto";
 
     public static final String CELL            = "cell";
     public static final String PARAM           = "param";

@@ -18,7 +18,8 @@ public class RecordingsPanel
 {
     public static final  int X_FROM_RIGHT  = 300; // left edge, from the right edge of the window
     private static final int WIDTH         = 276;
-    private static final int TOP           = 180;
+    // Below the BPM panel and its hint line
+    private static final int TOP = BeatPanel.BOTTOM + 44;
     private static final int BOTTOM_MARGIN = 20;
     private static final int RECORD_SIZE   = 56;
     private static final int LIST_GAP      = 16;  // record button to the first row

@@ -129,6 +129,8 @@ public class Settings
     private       String                         optimisationSettings;
     // The audio input device by name, as the Processing Sound library lists it; null for the system default
     private       String                         audioInputDevice;
+    // The BPM panel and beat detection
+    private BeatSettings beat = new BeatSettings();
     public static final int DEFAULT_OSC_INPUT_PORT = 9000;
     private             int oscInputPort           = DEFAULT_OSC_INPUT_PORT;
     // Art-Net input: off by default, so LiveControl doesn't take the port from lighting software on this computer
@@ -358,6 +360,16 @@ public class Settings
     public String getAudioInputDevice()
     {
         return audioInputDevice;
+    }
+
+    public BeatSettings getBeat()
+    {
+        return beat;
+    }
+
+    public void setBeat(BeatSettings beat)
+    {
+        this.beat = beat == null ? new BeatSettings() : beat;
     }
 
     public void setAudioInputDevice(String audioInputDevice)

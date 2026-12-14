@@ -32,6 +32,8 @@ public class AudioProcessor
     private final FFT       fft;
     private final Amplitude amplitudeLeft;
     private final Amplitude amplitudeRight;
+    // Every sample of the left input, for the beat detection
+    private final SampleTap sampleTap;
     private final int       samples = 200;
     private final int       bands   = 256;
     // Devices opened in this run, by id: they can't be opened again
@@ -71,6 +73,7 @@ public class AudioProcessor
         amplitudeLeft = new Amplitude(parent);
         waveform = new Waveform(parent, samples);
         fft = new FFT(parent, bands);
+        sampleTap = new SampleTap(parent);
         connectAnalysers();
     }
 
@@ -131,6 +134,7 @@ public class AudioProcessor
         amplitudeLeft.input(inputLeft);
         waveform.input(inputLeft);
         fft.input(inputLeft);
+        sampleTap.input(inputLeft);
     }
 
     /**
@@ -202,6 +206,14 @@ public class AudioProcessor
     public AudioIn getInputRight()
     {
         return inputRight;
+    }
+
+    /**
+     * Every sample of the (left) input, for the beat detection.
+     */
+    public SampleTap getSampleTap()
+    {
+        return sampleTap;
     }
 
     public Waveform getWaveform()
