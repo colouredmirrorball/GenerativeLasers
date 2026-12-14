@@ -131,6 +131,10 @@ public class Settings
     private       String                         audioInputDevice;
     public static final int DEFAULT_OSC_INPUT_PORT = 9000;
     private             int oscInputPort           = DEFAULT_OSC_INPUT_PORT;
+    // Art-Net input: off by default, so LiveControl doesn't take the port from lighting software on this computer
+    private boolean artNetEnabled;
+    // The address of the network to listen on; null for all networks
+    private String  artNetAddress;
     // Matrix size; settings files from before these existed keep the defaults
     private int matrixRows    = 8;
     private int matrixEffects = 4;
@@ -323,6 +327,32 @@ public class Settings
     public void setOscInputPort(int oscInputPort)
     {
         this.oscInputPort = Math.clamp(oscInputPort, 0, 65535);
+    }
+
+    /**
+     * Whether the whole program listens for Art-Net (for Oscillabstract's External signal elements).
+     */
+    public boolean isArtNetEnabled()
+    {
+        return artNetEnabled;
+    }
+
+    public void setArtNetEnabled(boolean artNetEnabled)
+    {
+        this.artNetEnabled = artNetEnabled;
+    }
+
+    /**
+     * The address of this computer on the network to listen on for Art-Net (e.g. 2.0.0.10), null for all networks.
+     */
+    public String getArtNetAddress()
+    {
+        return artNetAddress;
+    }
+
+    public void setArtNetAddress(String artNetAddress)
+    {
+        this.artNetAddress = artNetAddress == null || artNetAddress.isBlank() ? null : artNetAddress.strip();
     }
 
     public String getAudioInputDevice()

@@ -1,14 +1,24 @@
 package be.cmbsoft.livecontrol;
 
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import java.awt.GridLayout;
 import java.io.File;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +41,9 @@ import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.ildaviewer.oscillabstract.WorkspaceEdit;
+import be.cmbsoft.ildaviewer.oscillabstract.artnet.ArtNetHost;
+import be.cmbsoft.ildaviewer.oscillabstract.artnet.ArtNetReceiver;
+import be.cmbsoft.ildaviewer.oscillabstract.midi.MidiType;
 import be.cmbsoft.ildaviewer.oscillabstract.osc.OscReceiver;
 import be.cmbsoft.livecontrol.actions.FlashDisabledAction;
 import be.cmbsoft.livecontrol.actions.FlashEnabledAction;
@@ -157,6 +170,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private final ProgramState                    oscState;
     // OSC for Oscillabstract (External signal elements, scripts), see chooseOscPort()
     private final OscReceiver oscReceiver;
+    private static final String         ALL_NETWORKS = "All networks";
+    // Art-Net for Oscillabstract (External signal elements), see chooseArtNetNetwork()
+    private final        ArtNetReceiver artNetReceiver;
     public        PGraphics                       previousIcon;
     public        PGraphics                       nextIcon;
     private Oscillabstract oscillabstract;
@@ -245,12 +261,20 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         midiContainer.setupMidi(settings, (device, input) ->
         {
             oscillabstractMidi.onMidi(device, input);
-            midiMapper.onMidi(device, input);
+            // The MIDI tab maps notes and controllers only
+            if (input.type() == MidiType.NOTE || input.type() == MidiType.CC)
+            {
+                midiMapper.onMidi(device, input);
+            }
         });
         // And OSC: one UDP port for the whole program
         oscReceiver = new OscReceiver();
         oscReceiver.listen(settings.getOscInputPort());
         oscState.setOsc(oscReceiver);
+        // And Art-Net, when it's switched on in the Settings tab
+        artNetReceiver = new ArtNetReceiver();
+        listenForArtNet();
+        oscState.setArtNet(artNetReceiver);
     }
 
     public static void log(String what)
@@ -459,77 +483,16 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return new ArrayList<>(parameterMap.keySet());
     }
 
-    @Override
-    public void setup()
+    private void listenForArtNet()
     {
-        surface.setResizable(true);
-
-        drop = new SDrop(this);
-        initialiseState(oscState, this, "Arial", drop);
-        oscState.setModalHandler(this::showModal);
-        // Used by the frame selection modal of Oscisources, which calls it on the draw thread
-        oscState.setFrameCatalogHandler(new ProgramState.FrameCatalogHandler()
+        if (settings.isArtNetEnabled())
         {
-            @Override
-            public void chooseIldaFile(Consumer<File> onChosen)
-            {
-                FileChooser.open("Load an ILDA file", "ILDA files", "ild", lastIldaDirectory, file ->
-                {
-                    lastIldaDirectory = file.getParentFile();
-                    onChosen.accept(file);
-                });
-            }
-
-            @Override
-            public void loadIldaFile(File file)
-            {
-                addOscillabstractFile(file);
-            }
-
-            @Override
-            public void clearFrames()
-            {
-                clearOscillabstractFiles();
-            }
-        });
-        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
-        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
-        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
-        // user
-        oscillabstract = new Oscillabstract();
-        oscillabstract.setEditListener(edit -> recordAction(workspaceEditAction(edit)));
-
-        outputManager.loadFromSettings();
-
-        audioProcessor = new AudioProcessor(this, settings.getAudioInputDevice());
-        loadSourcesFromSettings();
-        loadEffectsFromSettings();
-
-        gui = new GUI(this);
-        // UI
-
-        uiConfig = new UIConfig(this);
-        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("next").orElse(new PShape()));
-        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
-            loadIconShape("previous").orElse(new PShape()));
-        tabBar = buildUI(gui, this);
-        recordingsPanel = new RecordingsPanel(this);
-        midiDevicesPanel = new MidiDevicesPanel(this, midiContainer);
-        midiMappingPanel = new MidiMappingPanel(this, midiMapper, midiTargets, midiContainer);
-        outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
-        outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
-            UIBuilder.Tab.OUTPUTS.ordinal());
-        ensureModifySourceButtons();
-        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
-        sourceSelectionDialog = new SourceSelectionDialog(this);
-        effectSelectionDialog = new EffectSelectionDialog(this);
-        prevWidth = width;
-        prevHeight = height;
-        activateTab(UIBuilder.Tab.DEFAULT);
-        matrix.enable(0, 4);
-        sizeOscillabstractPanel();
-        hint(ENABLE_DEPTH_TEST);
+            artNetReceiver.listen(settings.getArtNetAddress(), ArtNetHost.PORT);
+        }
+        else
+        {
+            artNetReceiver.stop();
+        }
     }
 
     /**
@@ -917,13 +880,79 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     @Override
-    public void exit()
+    public void setup()
     {
-        outputManager.haltAll();
-        saveSettings();
-        midiContainer.close();
-        oscReceiver.close();
-        super.exit();
+        surface.setResizable(true);
+
+        drop = new SDrop(this);
+        initialiseState(oscState, this, "Arial", drop);
+        oscState.setModalHandler(this::showModal);
+        // Used by the frame selection modal of Oscisources, which calls it on the draw thread
+        oscState.setFrameCatalogHandler(new ProgramState.FrameCatalogHandler()
+        {
+            @Override
+            public void chooseIldaFile(Consumer<File> onChosen)
+            {
+                FileChooser.open("Load an ILDA file", "ILDA files", "ild", lastIldaDirectory, file ->
+                {
+                    lastIldaDirectory = file.getParentFile();
+                    onChosen.accept(file);
+                });
+            }
+
+            @Override
+            public void loadIldaFile(File file)
+            {
+                addOscillabstractFile(file);
+            }
+
+            @Override
+            public void clearFrames()
+            {
+                clearOscillabstractFiles();
+            }
+        });
+        // Drops arrive on the AWT thread, while the loaded frames are used on the draw thread
+        oscState.registerDropHandler(event -> drawThreadTasks.add(() -> handleOscillabstractDrop(event)));
+        // No workspaces to start with: they come from the Oscillabstract sources in the settings, or are made by the
+        // user
+        oscillabstract = new Oscillabstract();
+        oscillabstract.setEditListener(edit -> recordAction(workspaceEditAction(edit)));
+        // Keyboard and mouse for External signal elements, but not what's typed in a number box
+        oscState.getUserInput().attach(this);
+        oscState.getUserInput().setIgnoreKeys(() -> oscillabstract.isTyping());
+
+        outputManager.loadFromSettings();
+
+        audioProcessor = new AudioProcessor(this, settings.getAudioInputDevice());
+        loadSourcesFromSettings();
+        loadEffectsFromSettings();
+
+        gui = new GUI(this);
+        // UI
+
+        uiConfig = new UIConfig(this);
+        nextIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("next").orElse(new PShape()));
+        previousIcon = shapeToPGraphic(20, 20, 0, uiConfig.getForegroundColor(),
+            loadIconShape("previous").orElse(new PShape()));
+        tabBar = buildUI(gui, this);
+        recordingsPanel = new RecordingsPanel(this);
+        midiDevicesPanel = new MidiDevicesPanel(this, midiContainer);
+        midiMappingPanel = new MidiMappingPanel(this, midiMapper, midiTargets, midiContainer);
+        outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
+        outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
+            UIBuilder.Tab.OUTPUTS.ordinal());
+        ensureModifySourceButtons();
+        refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
+        sourceSelectionDialog = new SourceSelectionDialog(this);
+        effectSelectionDialog = new EffectSelectionDialog(this);
+        prevWidth = width;
+        prevHeight = height;
+        activateTab(UIBuilder.Tab.DEFAULT);
+        matrix.enable(0, 4);
+        sizeOscillabstractPanel();
+        hint(ENABLE_DEPTH_TEST);
     }
 
     private void closeSelectionDialogs()
@@ -948,6 +977,39 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         oscState.setMousePressed(false);
         oscillabstract.process(oscState);
         oscState.setMousePressed(pressed);
+    }
+
+    @Override
+    public void exit()
+    {
+        outputManager.haltAll();
+        saveSettings();
+        midiContainer.close();
+        oscReceiver.close();
+        artNetReceiver.close();
+        super.exit();
+    }
+
+    /**
+     * Title and status next to the "Port..." button built in UIBuilder.configureSettingsTab().
+     */
+    private void drawOscSettings()
+    {
+        fill(uiConfig.getFontColor());
+        textFont(getFont(32));
+        textAlign(LEFT, CENTER);
+        text("OSC input", UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_OSC_TOP);
+        textFont(getFont(22));
+        if (!oscReceiver.isListening() && oscReceiver.getPort() > 0)
+        {
+            fill(220, 120, 80);
+        }
+        text(oscReceiver.getStatus(), UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
+            UIBuilder.SETTINGS_OSC_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE / 2f);
+        fill(uiConfig.getFontColor(), 150);
+        textFont(getFont(18));
+        text("For External signal elements and scripts in Oscillabstract",
+            UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_OSC_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE + 16);
     }
 
     private void drawSettings()
@@ -984,6 +1046,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
             UIBuilder.SETTINGS_AUDIO_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE / 2f);
         drawOscSettings();
+        drawArtNetSettings();
         if (audioProcessor.isRestartNeeded(audioInput))
         {
             fill(220, 120, 80);
@@ -995,25 +1058,109 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     /**
-     * Title and status next to the "Port..." button built in UIBuilder.configureSettingsTab().
+     * Title and status next to the "Network..." button built in UIBuilder.configureSettingsTab().
      */
-    private void drawOscSettings()
+    private void drawArtNetSettings()
     {
         fill(uiConfig.getFontColor());
         textFont(getFont(32));
         textAlign(LEFT, CENTER);
-        text("OSC input", UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_OSC_TOP);
-        textFont(getFont(22));
-        if (!oscReceiver.isListening() && oscReceiver.getPort() > 0)
+        text("Art-Net input", UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_ARTNET_TOP);
+        textFont(getFont(20));
+        if (artNetReceiver.hasProblem())
         {
             fill(220, 120, 80);
         }
-        text(oscReceiver.getStatus(), UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24,
-            UIBuilder.SETTINGS_OSC_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE / 2f);
+        // Wrapped in a box: the universes it receives make it long, and the MIDI devices are next to it
+        float left = UIBuilder.SETTINGS_LABEL_X + UIBuilder.SETTINGS_AUDIO_BUTTON_WIDTH + 24;
+        text(artNetReceiver.getStatus(), left, UIBuilder.SETTINGS_ARTNET_BUTTON_Y,
+            UIBuilder.SETTINGS_STATUS_RIGHT - left, UIBuilder.SETTINGS_BUTTON_SIZE);
         fill(uiConfig.getFontColor(), 150);
         textFont(getFont(18));
-        text("For External signal elements and scripts in Oscillabstract",
-            UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_OSC_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE + 16);
+        text("DMX from a lighting console, for External signal elements in Oscillabstract",
+            UIBuilder.SETTINGS_LABEL_X, UIBuilder.SETTINGS_ARTNET_BUTTON_Y + UIBuilder.SETTINGS_BUTTON_SIZE + 14);
+    }
+
+    /**
+     * Asks whether to receive Art-Net and on which network, which is remembered in the settings and applies right
+     * away.
+     */
+    public void chooseArtNetNetwork()
+    {
+        boolean enabled = settings.isArtNetEnabled();
+        String  address = settings.getArtNetAddress();
+        SwingUtilities.invokeLater(() ->
+        {
+            JCheckBox         receive = new JCheckBox("Receive Art-Net (UDP port " + ArtNetHost.PORT + ")", enabled);
+            JComboBox<String> network = new JComboBox<>();
+            network.addItem(ALL_NETWORKS);
+            List<String> addresses = networkAddresses();
+            addresses.forEach(network::addItem);
+            if (address != null && addresses.stream().noneMatch(item -> item.startsWith(address + " ")))
+            {
+                // Not on this computer now (e.g. the cable is out): keep it
+                network.addItem(address);
+            }
+            network.setSelectedItem(address == null ? ALL_NETWORKS : addresses.stream()
+                                                                              .filter(item -> item.startsWith(
+                                                                                  address + " ")).findFirst()
+                                                                              .orElse(address));
+            network.setEnabled(enabled);
+            receive.addActionListener(e -> network.setEnabled(receive.isSelected()));
+            JPanel panel = new JPanel(new GridLayout(0, 1, 0, 6));
+            panel.add(receive);
+            panel.add(new JLabel("Network:"));
+            panel.add(network);
+            panel.add(new JLabel("<html>LiveControl shows up as an Art-Net node in the console, with the universes "
+                + "that External signal elements use;<br>patch them to it there. Consoles often use a 2.x.x.x or "
+                + "10.x.x.x network.</html>"));
+            if (JOptionPane.showConfirmDialog(null, panel, "Art-Net input", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION)
+            {
+                return;
+            }
+            boolean on       = receive.isSelected();
+            Object  selected = network.getSelectedItem();
+            String chosen = selected == null || ALL_NETWORKS.equals(selected) ? null
+                : selected.toString().split(" ")[0];
+            drawThreadTasks.add(() ->
+            {
+                settings.setArtNetEnabled(on);
+                settings.setArtNetAddress(chosen);
+                listenForArtNet();
+                markSettingsChanged();
+            });
+        });
+    }
+
+    /**
+     * This computer's IPv4 addresses on the networks that are up, e.g. "2.0.0.10 (Ethernet)".
+     */
+    private static List<String> networkAddresses()
+    {
+        List<String> addresses = new ArrayList<>();
+        try
+        {
+            for (NetworkInterface face : Collections.list(NetworkInterface.getNetworkInterfaces()))
+            {
+                if (!face.isUp() || face.isLoopback())
+                {
+                    continue;
+                }
+                for (InetAddress address : Collections.list(face.getInetAddresses()))
+                {
+                    if (address instanceof Inet4Address)
+                    {
+                        addresses.add(address.getHostAddress() + " (" + face.getDisplayName() + ")");
+                    }
+                }
+            }
+        }
+        catch (SocketException e)
+        {
+            error("Can't list the networks", e);
+        }
+        return addresses;
     }
 
     /**

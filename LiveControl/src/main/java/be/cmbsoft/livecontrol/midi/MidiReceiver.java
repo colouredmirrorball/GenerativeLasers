@@ -9,7 +9,8 @@ import be.cmbsoft.ildaviewer.oscillabstract.midi.MidiType;
 import static be.cmbsoft.livecontrol.LiveControl.log;
 
 /**
- * Receives the messages of one MIDI input and passes its notes and control changes on, with the name of the device.
+ * Receives the messages of one MIDI input and passes its notes, control changes, pitch bend and aftertouch on, with
+ * the name of the device.
  * Runs on the MIDI thread of the device.
  */
 public class MidiReceiver implements Receiver
@@ -40,11 +41,19 @@ public class MidiReceiver implements Receiver
             // The release velocity doesn't matter: a note off is a value of 0
             case ShortMessage.NOTE_OFF -> new MidiInput(MidiType.NOTE, channel, data1, 0);
             case ShortMessage.CONTROL_CHANGE -> new MidiInput(MidiType.CC, channel, data1, data2);
+            // 14 bits: the least significant 7 first
+            case ShortMessage.PITCH_BEND -> new MidiInput(MidiType.PITCH_BEND, channel, 0, data1 | data2 << 7);
+            case ShortMessage.CHANNEL_PRESSURE -> new MidiInput(MidiType.CHANNEL_PRESSURE, channel, 0, data1);
+            case ShortMessage.POLY_PRESSURE -> new MidiInput(MidiType.POLY_PRESSURE, channel, data1, data2);
             default -> null;
         };
         if (input != null)
         {
-            log("[" + device + "] " + input);
+            // Pitch bend and aftertouch come in floods: not in the log
+            if (input.type() == MidiType.NOTE || input.type() == MidiType.CC)
+            {
+                log("[" + device + "] " + input);
+            }
             listener.onMidi(device, input);
         }
     }

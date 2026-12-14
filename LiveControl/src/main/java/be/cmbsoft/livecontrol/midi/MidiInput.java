@@ -3,11 +3,11 @@ package be.cmbsoft.livecontrol.midi;
 import be.cmbsoft.ildaviewer.oscillabstract.midi.MidiType;
 
 /**
- * One incoming note or control change. A note off (or a note on with velocity 0) has value 0.
+ * One incoming note, control change, pitch bend or aftertouch. A note off (or a note on with velocity 0) has value 0.
  *
  * @param channel 0 to 15
- * @param number  the note or controller number, 0 to 127
- * @param value   the velocity or controller value, 0 to 127
+ * @param number  the note or controller number, 0 to 127; 0 for pitch bend and channel aftertouch
+ * @param value   the velocity, controller or pressure value, 0 to 127; pitch bend: 0 to 16383
  */
 public record MidiInput(MidiType type, int channel, int number, int value)
 {

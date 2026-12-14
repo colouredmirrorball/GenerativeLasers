@@ -70,7 +70,8 @@ public class LiveMidiHost implements MidiHost, MidiReceiver.Listener
     public synchronized int getValue(MidiType type, int number, int channel, @Nullable String device)
     {
         long latest = 0;
-        int  value  = 0;
+        // The middle for pitch bend
+        int value = type.restValue();
         for (Map.Entry<String, Controls> entry : devices.entrySet())
         {
             if (!MidiHost.matches(entry.getKey(), device))

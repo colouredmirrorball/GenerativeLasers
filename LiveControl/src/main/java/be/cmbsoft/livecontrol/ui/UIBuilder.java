@@ -74,6 +74,11 @@ public class UIBuilder
     // OSC input, below the audio input
     public static final int SETTINGS_OSC_TOP      = SETTINGS_AUDIO_BUTTON_Y + SETTINGS_BUTTON_SIZE + 80;
     public static final int SETTINGS_OSC_BUTTON_Y = SETTINGS_OSC_TOP + 40;
+    // Art-Net input, below the OSC input (a bit tighter, to fit in 1080 pixels)
+    public static final int SETTINGS_ARTNET_TOP      = SETTINGS_OSC_BUTTON_Y + SETTINGS_BUTTON_SIZE + 64;
+    public static final int SETTINGS_ARTNET_BUTTON_Y = SETTINGS_ARTNET_TOP + 34;
+    // Where status text next to a button stops: the MIDI devices are to the right
+    public static final int SETTINGS_STATUS_RIGHT    = 740;
 
     /**
      * Builds the UI and returns the tab bar.
@@ -259,6 +264,13 @@ public class UIBuilder
            .setFontSize(28)
            .setInfoText("Choose the UDP port LiveControl listens on for OSC")
            .setPressAction(parent::chooseOscPort)
+           .setGroupIndex(SETTINGS.ordinal());
+        gui.addButton("Choose Art-Net network").setTitle("Network...")
+           .setPosition(SETTINGS_LABEL_X, SETTINGS_ARTNET_BUTTON_Y)
+           .setSize(SETTINGS_AUDIO_BUTTON_WIDTH, SETTINGS_BUTTON_SIZE)
+           .setFontSize(28)
+           .setInfoText("Switch Art-Net input on or off and choose the network it comes in on")
+           .setPressAction(parent::chooseArtNetNetwork)
            .setGroupIndex(SETTINGS.ordinal());
     }
 
