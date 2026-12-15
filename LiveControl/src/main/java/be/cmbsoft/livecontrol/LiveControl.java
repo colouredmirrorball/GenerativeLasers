@@ -906,9 +906,139 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         }
     }
 
+    @Override
+    public void keyPressed()
+    {
+        if (key == ESC)
+        {
+            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
+            closeSelectionDialogs();
+            closeOscillabstractModal();
+            midiMapper.cancelLearning();
+            outputManager.haltAll();
+            //TODO: maybe also consider disabling all active effects and sources
+            key = 0;
+        }
+        else if (key == BACKSPACE && midiMapper.getLearningTarget() != null
+            && (oscillabstract == null || !oscillabstract.isTyping()))
+        {
+            // Not Esc: that also halts the lasers
+            midiMapper.cancelLearning();
+        }
+        else if (oscModal instanceof BeatDetectionModal beatModal && beatModal.isWaitingForKey())
+        {
+            beatModal.keyTyped(key);
+        }
+        else if (isTapKey())
+        {
+            tapTempo(eventTime(keyEvent.getMillis()));
+        }
+        else if (isDeleteSelectionKey())
+        {
+            oscillabstract.deleteSelection();
+        }
+        else if (isNudgeKey())
+        {
+            nudgeSelection();
+        }
+        else if (isAlignShortcut())
+        {
+            alignSelection();
+        }
+        else
+        {
+            handleUndoShortcut();
+        }
+    }
+
     /**
-     * Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo (Cmd instead of Ctrl on a Mac). Not while a value is being typed
-     * in an Oscillabstract number box or a modal is open: the keys are for them then.
+     * Delete removes the elements selected in the Oscillabstract workspace, while it's shown.
+     */
+    private boolean isDeleteSelectionKey()
+    {
+        return key == DELETE && activeTab == UIBuilder.Tab.OSCILLABSTRACT && oscillabstract != null
+            && oscModal == null && !oscillabstract.isTyping();
+    }
+
+    /**
+     * Whether an arrow key was pressed that should nudge the elements selected in the Oscillabstract workspace: while
+     * it's shown, without Ctrl, Alt or Cmd, and not while typing or with a modal open.
+     */
+    private boolean isNudgeKey()
+    {
+        if (key != CODED || (keyCode != UP && keyCode != DOWN && keyCode != LEFT && keyCode != RIGHT))
+        {
+            return false;
+        }
+        boolean modifierDown = keyEvent != null && (keyEvent.isControlDown() || keyEvent.isMetaDown()
+            || keyEvent.isAltDown());
+        return !modifierDown && activeTab == UIBuilder.Tab.OSCILLABSTRACT && oscillabstract != null
+            && oscModal == null && !oscillabstract.isTyping();
+    }
+
+    /**
+     * Moves the selected Oscillabstract elements one pixel on screen in the direction of the arrow key, ten with
+     * Shift. Holding the key down repeats it; that is undone in one go.
+     */
+    private void nudgeSelection()
+    {
+        float step = (keyEvent != null && keyEvent.isShiftDown() ? 10 : 1) / oscillabstract.getZoom();
+        float dx   = keyCode == LEFT ? -step : keyCode == RIGHT ? step : 0;
+        float dy   = keyCode == UP ? -step : keyCode == DOWN ? step : 0;
+        oscillabstract.nudgeSelection(dx, dy);
+    }
+
+    /**
+     * Whether Alt is held (without Ctrl or Cmd) for an align or distribute shortcut in the Oscillabstract workspace,
+     * see {@link #alignSelection()}. Not while typing or with a modal open.
+     */
+    private boolean isAlignShortcut()
+    {
+        return keyEvent != null && keyEvent.isAltDown() && !keyEvent.isControlDown() && !keyEvent.isMetaDown()
+            && activeTab == UIBuilder.Tab.OSCILLABSTRACT && oscillabstract != null && oscModal == null
+            && !oscillabstract.isTyping();
+    }
+
+    /**
+     * Alt+arrow aligns the edges of the selected Oscillabstract elements on that side, Alt+Shift+H and Alt+Shift+V
+     * line their centres up in a column or a row, Alt+H and Alt+V distribute them evenly horizontally or vertically.
+     */
+    private void alignSelection()
+    {
+        if (key == CODED)
+        {
+            switch (keyCode)
+            {
+                case LEFT -> oscillabstract.alignSelection(Oscillabstract.Alignment.LEFT);
+                case RIGHT -> oscillabstract.alignSelection(Oscillabstract.Alignment.RIGHT);
+                case UP -> oscillabstract.alignSelection(Oscillabstract.Alignment.TOP);
+                case DOWN -> oscillabstract.alignSelection(Oscillabstract.Alignment.BOTTOM);
+                default -> {}
+            }
+            return;
+        }
+        boolean centre = keyEvent.isShiftDown();
+        switch (typedLetter())
+        {
+            case 'H' ->
+            {
+                if (centre) {oscillabstract.alignSelection(Oscillabstract.Alignment.HORIZONTAL_CENTRE);}
+                else {oscillabstract.distributeSelection(Oscillabstract.Axis.HORIZONTAL);}
+            }
+            case 'V' ->
+            {
+                if (centre) {oscillabstract.alignSelection(Oscillabstract.Alignment.VERTICAL_CENTRE);}
+                else {oscillabstract.distributeSelection(Oscillabstract.Axis.VERTICAL);}
+            }
+            default -> {}
+        }
+    }
+
+    /**
+     * Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo (Cmd instead of Ctrl on a Mac), Ctrl+A selects all elements in the
+     * Oscillabstract workspace and Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste
+     * and duplicate them. Not while a value is being typed in an Oscillabstract number box or a modal is open:
+     * the keys are for them then.
      */
     private void handleUndoShortcut()
     {
@@ -925,6 +1055,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         else if (letter == 'Y' || letter == 'Z')
         {
             redo();
+        }
+        else if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && oscillabstract != null)
+        {
+            handleSelectionShortcut(letter);
         }
     }
 
@@ -973,36 +1107,21 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         oscState.setFrameRate(frameRate);
     }
 
-    @Override
-    public void keyPressed()
+    private void handleSelectionShortcut(int letter)
     {
-        if (key == ESC)
+        switch (letter)
         {
-            // ESC stays the emergency halt for the lasers; it closes the dialog on top of that
-            closeSelectionDialogs();
-            closeOscillabstractModal();
-            midiMapper.cancelLearning();
-            outputManager.haltAll();
-            //TODO: maybe also consider disabling all active effects and sources
-            key = 0;
-        }
-        else if (key == BACKSPACE && midiMapper.getLearningTarget() != null
-            && (oscillabstract == null || !oscillabstract.isTyping()))
-        {
-            // Not Esc: that also halts the lasers
-            midiMapper.cancelLearning();
-        }
-        else if (oscModal instanceof BeatDetectionModal beatModal && beatModal.isWaitingForKey())
-        {
-            beatModal.keyTyped(key);
-        }
-        else if (isTapKey())
-        {
-            tapTempo(eventTime(keyEvent.getMillis()));
-        }
-        else
-        {
-            handleUndoShortcut();
+            case 'A' -> oscillabstract.selectAll();
+            case 'C' -> oscillabstract.copySelection();
+            case 'X' -> oscillabstract.cutSelection();
+            case 'D' -> oscillabstract.duplicateSelection();
+            case 'V' ->
+            {
+                // Pasted at the mouse when it's over the workspace, so take where it is now
+                updateProgramState();
+                oscillabstract.paste(oscState);
+            }
+            default -> {}
         }
     }
 
