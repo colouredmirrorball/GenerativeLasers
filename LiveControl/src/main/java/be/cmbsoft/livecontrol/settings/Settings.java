@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
+import be.cmbsoft.ildaviewer.oscillabstract.blender.BlenderHost;
 import be.cmbsoft.laseroutput.Bounds;
 import be.cmbsoft.livecontrol.midi.MidiMapping;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -133,6 +134,8 @@ public class Settings
     private BeatSettings beat = new BeatSettings();
     public static final int DEFAULT_OSC_INPUT_PORT = 9000;
     private             int oscInputPort           = DEFAULT_OSC_INPUT_PORT;
+    // Frames from the LiveControl add-on for Blender
+    private int blenderInputPort = BlenderHost.PORT;
     // Art-Net input: off by default, so LiveControl doesn't take the port from lighting software on this computer
     private boolean artNetEnabled;
     // The address of the network to listen on; null for all networks
@@ -329,6 +332,20 @@ public class Settings
     public void setOscInputPort(int oscInputPort)
     {
         this.oscInputPort = Math.clamp(oscInputPort, 0, 65535);
+    }
+
+    /**
+     * The UDP port the whole program listens on for frames from Blender (Oscillabstract's Blender elements), 0 to not
+     * listen. Settings files from before this existed get the default.
+     */
+    public int getBlenderInputPort()
+    {
+        return blenderInputPort;
+    }
+
+    public void setBlenderInputPort(int blenderInputPort)
+    {
+        this.blenderInputPort = Math.clamp(blenderInputPort, 0, 65535);
     }
 
     /**

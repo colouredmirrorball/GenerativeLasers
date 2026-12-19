@@ -1,11 +1,5 @@
 package be.cmbsoft.livecontrol;
 
-import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
 import java.awt.GridLayout;
 import java.io.File;
 import java.net.Inet4Address;
@@ -30,12 +24,17 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
-
-import org.apache.commons.collections4.queue.CircularFifoQueue;
-import org.jetbrains.annotations.NotNull;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 
 import be.cmbsoft.ildaviewer.FileWrapper;
 import be.cmbsoft.ildaviewer.IldaFrameWrapper;
+import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
+import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
 import be.cmbsoft.ildaviewer.ProgramState;
 import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
@@ -43,6 +42,7 @@ import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.ildaviewer.oscillabstract.WorkspaceEdit;
 import be.cmbsoft.ildaviewer.oscillabstract.artnet.ArtNetHost;
 import be.cmbsoft.ildaviewer.oscillabstract.artnet.ArtNetReceiver;
+import be.cmbsoft.ildaviewer.oscillabstract.blender.BlenderReceiver;
 import be.cmbsoft.ildaviewer.oscillabstract.midi.MidiType;
 import be.cmbsoft.ildaviewer.oscillabstract.osc.OscReceiver;
 import be.cmbsoft.livecontrol.actions.FlashDisabledAction;
@@ -88,6 +88,7 @@ import be.cmbsoft.livecontrol.ui.RecordingsPanel;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.TimeSignatureModal;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
+import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 import be.cmbsoft.livecontrol.ui.UIConfig;
 import cmbsoft.cgui.actions.IAction;
 import cmbsoft.cgui.actions.UndoableAction;
@@ -99,6 +100,8 @@ import cmbsoft.cgui.widgets.GuiLinearLayout;
 import cmbsoft.cgui.widgets.GuiTabBar;
 import cmbsoft.cgui.widgets.GuiToggle;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.collections4.queue.CircularFifoQueue;
+import org.jetbrains.annotations.NotNull;
 import processing.core.PApplet;
 import processing.core.PFont;
 import processing.core.PGraphics;
@@ -108,10 +111,6 @@ import processing.core.PShapeSVG;
 import processing.event.MouseEvent;
 import sojamo.drop.DropEvent;
 import sojamo.drop.SDrop;
-
-import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
-import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
-import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 
 public class LiveControl extends PApplet implements GUIContainer, EffectConfiguratorContainer
 {
@@ -181,6 +180,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     private static final String         ALL_NETWORKS = "All networks";
     // Art-Net for Oscillabstract (External signal elements), see chooseArtNetNetwork()
     private final        ArtNetReceiver artNetReceiver;
+    // Frames from Blender for Oscillabstract (Blender elements), on the port in the settings
+    private final BlenderReceiver blenderReceiver;
     public        PGraphics                       previousIcon;
     public        PGraphics                       nextIcon;
     private Oscillabstract oscillabstract;
@@ -283,6 +284,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         artNetReceiver = new ArtNetReceiver();
         listenForArtNet();
         oscState.setArtNet(artNetReceiver);
+        // And frames from Blender
+        blenderReceiver = new BlenderReceiver();
+        blenderReceiver.listen(settings.getBlenderInputPort());
+        oscState.setBlender(blenderReceiver);
         // And the tempo clock
         beatClock = new BeatClock(settings.getBeat());
         oscState.setBeat(beatClock);
@@ -1033,6 +1038,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         midiContainer.close();
         oscReceiver.close();
         artNetReceiver.close();
+        blenderReceiver.close();
         super.exit();
     }
 
