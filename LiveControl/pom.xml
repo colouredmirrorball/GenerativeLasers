@@ -96,11 +96,6 @@
             <version>17.1.0</version>
         </dependency>
         <dependency>
-            <groupId>MidiBus</groupId>
-            <artifactId>MidiBus</artifactId>
-            <version>8</version>
-        </dependency>
-        <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
             <version>3.18.0</version>
