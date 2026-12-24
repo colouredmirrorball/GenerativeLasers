@@ -19,6 +19,7 @@ import processing.core.PVector;
 import static be.cmbsoft.livecontrol.LiveControl.log;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.ABOUT;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.DEFAULT;
+import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.MAPPING;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.MIDI;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.OSCILLABSTRACT;
 import static be.cmbsoft.livecontrol.ui.UIBuilder.Tab.OUTPUTS;
@@ -88,6 +89,7 @@ public class UIBuilder
         GuiTabBar tabBar = gui.addTabBar()
                               .addTab("Play", DEFAULT.ordinal())
                               .addTab("Outputs", OUTPUTS.ordinal())
+                              .addTab("Mapping", MAPPING.ordinal())
                               .addTab("Oscillabstract", OSCILLABSTRACT.ordinal())
                               .addTab("Settings", SETTINGS.ordinal())
                               .addTab("MIDI", MIDI.ordinal())
@@ -398,7 +400,7 @@ public class UIBuilder
 
     public enum Tab
     {
-        DEFAULT, OUTPUTS, OSCILLABSTRACT, SETTINGS, MIDI, ABOUT
+        DEFAULT, OUTPUTS, MAPPING, OSCILLABSTRACT, SETTINGS, MIDI, ABOUT
     }
 
     private UIBuilder()

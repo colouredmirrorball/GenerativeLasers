@@ -37,6 +37,11 @@ public class OutputManager
     public static final  float  DEFAULT_ETHERDREAM_INTENSITY = 0.2f;
     private static final String ETHERDREAM_PREFIX            = "etherdream:";
     private static final String LSX_PREFIX                   = "lsx:";
+    /**
+     * The id of the scene: not a laser, but an output for projection mapping. What's sent to it is spread over the
+     * outputs that are mapped into the scene, see {@link be.cmbsoft.livecontrol.mapping.ProjectionMapper}.
+     */
+    public static final String             SCENE_ID    = "scene";
     private final Settings                             settings;
     // Configured outputs by id, in the order of the settings
     private final Map<String, LaserOutputWrapper>      outputs        = new LinkedHashMap<>();
@@ -48,6 +53,21 @@ public class OutputManager
     // The id of the output in every slot, null for an empty slot
     private final String[]                             slots          = new String[Matrix.MAX_OUTPUTS];
     private final Map<String, Etherdream>              detectedEtherdreams;
+    // Holds what was last sent to the scene, for its preview in the matrix; it sends nowhere itself
+    private final       LaserOutputWrapper sceneOutput = new LaserOutputWrapper(new LaserOutput()
+    {
+        @Override
+        public void projectImpl(List<IldaPoint> points)
+        {
+            // The projection mapper sends the scene to the mapped outputs
+        }
+
+        @Override
+        public boolean isConnected()
+        {
+            return true;
+        }
+    });
 
     public OutputManager(Settings settings)
     {
@@ -118,7 +138,7 @@ public class OutputManager
             {
                 String id = saved.get(i);
                 // Only outputs that are still configured, and each one only once
-                if (id != null && outputs.containsKey(id) && !Arrays.asList(slots).contains(id))
+                if (id != null && isSlottable(id) && !Arrays.asList(slots).contains(id))
                 {
                     slots[i] = id;
                 }
@@ -421,20 +441,11 @@ public class OutputManager
     }
 
     /**
-     * Puts the given outputs in the slots, e.g. to undo a change. Outputs that are no longer in a slot are blanked.
+     * Whether an id can go in a slot as it is: a configured output, or the scene.
      */
-    public void setSlots(List<String> newSlots)
+    private boolean isSlottable(String id)
     {
-        Set<String> before = new LinkedHashSet<>(Arrays.asList(slots));
-        Arrays.fill(slots, null);
-        for (int i = 0; i < Math.min(newSlots.size(), slots.length); i++)
-        {
-            String id = newSlots.get(i);
-            slots[i] = id != null && outputs.containsKey(id) ? id : null;
-        }
-        before.removeAll(Arrays.asList(slots));
-        before.stream().filter(Objects::nonNull).map(outputs::get).filter(Objects::nonNull).forEach(this::blank);
-        storeSlots();
+        return outputs.containsKey(id) || SCENE_ID.equals(id);
     }
 
     /**
@@ -549,7 +560,7 @@ public class OutputManager
      */
     public boolean assign(String id, int slot)
     {
-        if (!outputs.containsKey(id) && !configureDetected(id))
+        if (!isSlottable(id) && !configureDetected(id))
         {
             return false;
         }
@@ -579,17 +590,21 @@ public class OutputManager
         return true;
     }
 
-    public String getLabel(String id)
+    /**
+     * Puts the given outputs in the slots, e.g. to undo a change. Outputs that are no longer in a slot are blanked.
+     */
+    public void setSlots(List<String> newSlots)
     {
-        if (id.startsWith(ETHERDREAM_PREFIX))
+        Set<String> before = new LinkedHashSet<>(Arrays.asList(slots));
+        Arrays.fill(slots, null);
+        for (int i = 0; i < Math.min(newSlots.size(), slots.length); i++)
         {
-            return "Etherdream " + id.substring(ETHERDREAM_PREFIX.length());
+            String id = newSlots.get(i);
+            slots[i] = id != null && isSlottable(id) ? id : null;
         }
-        if (id.startsWith(LSX_PREFIX))
-        {
-            return "LSX " + id.substring(LSX_PREFIX.length());
-        }
-        return id;
+        before.removeAll(Arrays.asList(slots));
+        before.stream().filter(Objects::nonNull).map(outputs::get).filter(Objects::nonNull).forEach(this::blank);
+        storeSlots();
     }
 
     private Set<String> getDetectedIds()
@@ -619,12 +634,33 @@ public class OutputManager
         }
     }
 
+    public String getLabel(String id)
+    {
+        if (SCENE_ID.equals(id))
+        {
+            return "Scene (mapping)";
+        }
+        if (id.startsWith(ETHERDREAM_PREFIX))
+        {
+            return "Etherdream " + id.substring(ETHERDREAM_PREFIX.length());
+        }
+        if (id.startsWith(LSX_PREFIX))
+        {
+            return "LSX " + id.substring(LSX_PREFIX.length());
+        }
+        return id;
+    }
+
     /**
      * The output in a slot, or a placeholder that sends nowhere when the slot is empty.
      */
     public LaserOutputWrapper getSlotOutput(int slot)
     {
         String             id     = slots[slot];
+        if (SCENE_ID.equals(id))
+        {
+            return sceneOutput;
+        }
         LaserOutputWrapper output = id == null ? null : outputs.get(id);
         return output == null ? unassigned[slot] : output;
     }
@@ -636,32 +672,12 @@ public class OutputManager
     {
         Set<String> ids = new LinkedHashSet<>(outputs.keySet());
         ids.addAll(getDetectedIds());
+        ids.add(SCENE_ID);
         Arrays.asList(slots).forEach(ids::remove);
         List<String> sorted = new ArrayList<>(ids);
-        sorted.sort(Comparator.comparing(this::getLabel));
+        // The scene first: it's not a laser
+        sorted.sort(Comparator.comparing((String id) -> !SCENE_ID.equals(id)).thenComparing(this::getLabel));
         return sorted;
-    }
-
-    /**
-     * Whether the output can be reached: a configured output that's connected, or a detected one that was heard
-     * from recently.
-     */
-    public boolean isConnected(String id)
-    {
-        LaserOutputWrapper output = outputs.get(id);
-        if (output != null)
-        {
-            return output.getWrappedOutput().isConnected();
-        }
-        if (id.startsWith(ETHERDREAM_PREFIX))
-        {
-            synchronized (detectedEtherdreams)
-            {
-                Etherdream device = detectedEtherdreams.get(id.substring(ETHERDREAM_PREFIX.length()));
-                return device != null && !device.stale();
-            }
-        }
-        return false;
     }
 
     /**
@@ -690,6 +706,78 @@ public class OutputManager
     public void haltAll()
     {
         outputs.values().forEach(LaserOutputWrapper::halt);
+    }
+
+    /**
+     * Whether the output can be reached: a configured output that's connected, or a detected one that was heard
+     * from recently.
+     */
+    public boolean isConnected(String id)
+    {
+        if (SCENE_ID.equals(id))
+        {
+            return true;
+        }
+        LaserOutputWrapper output = outputs.get(id);
+        if (output != null)
+        {
+            return output.getWrappedOutput().isConnected();
+        }
+        if (id.startsWith(ETHERDREAM_PREFIX))
+        {
+            synchronized (detectedEtherdreams)
+            {
+                Etherdream device = detectedEtherdreams.get(id.substring(ETHERDREAM_PREFIX.length()));
+                return device != null && !device.stale();
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The configured outputs, then the ones that are only detected, so far: everything that could be mapped into the
+     * scene.
+     */
+    public List<String> getMappableIds()
+    {
+        List<String> ids = getConfiguredIds();
+        getDetectedIds().stream().filter(id -> !outputs.containsKey(id)).sorted().forEach(ids::add);
+        return ids;
+    }
+
+    /**
+     * The ids of the configured outputs, in the order of the settings.
+     */
+    public List<String> getConfiguredIds()
+    {
+        return new ArrayList<>(outputs.keySet());
+    }
+
+    /**
+     * Makes sure an output is configured: a detected output that isn't yet, is.
+     *
+     * @return whether it's configured now (false for an unknown id)
+     */
+    public boolean ensureConfigured(String id)
+    {
+        return id != null && (outputs.containsKey(id) || configureDetected(id));
+    }
+
+    /**
+     * Whether the scene is in one of the first slots, the ones the matrix has output columns for.
+     */
+    public boolean isSceneInSlot(int slotCount)
+    {
+        int slot = getSlotOf(SCENE_ID);
+        return slot >= 0 && slot < slotCount;
+    }
+
+    /**
+     * Holds what was last sent to the scene, for its preview.
+     */
+    public LaserOutputWrapper getSceneOutput()
+    {
+        return sceneOutput;
     }
 
 }

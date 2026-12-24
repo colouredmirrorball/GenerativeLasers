@@ -63,8 +63,90 @@ public class Matrix
 
     }
 
+    // Null: every output column goes straight to the output in its slot
+    private FrameRouter frameRouter;
+
     private final Function<Integer, LaserOutputWrapper> outputProvider;
     private final List<MatrixListener>                  listeners     = new ArrayList<>();
+
+    public void update()
+    {
+        // Local copies: a consistent view, even if resize() is called halfway
+        SourceWrapper[]       theSources         = sources;
+        boolean[][]           theMatrix          = matrix;
+        List<List<IldaPoint>> theProcessedFrames = processedFrames;
+        int                   theEffects         = effects;
+        int                   theOutputs         = outputs;
+        Effect[] theEffectSlots = effectSlots;
+
+        for (SourceWrapper source : theSources)
+        {
+            Optional.ofNullable(source).map(s -> s.source).ifPresent(Source::update);
+        }
+        ProgramState state = System::currentTimeMillis;
+        for (Effect effect : theEffectSlots)
+        {
+            effect.update(state);
+        }
+        // Go over every source
+        for (int sourceIndex = 0; sourceIndex < theSources.length; sourceIndex++)
+        {
+
+            List<IldaPoint> points = Optional.ofNullable(theSources[sourceIndex])
+                                             .map(SourceWrapper::getFrame)
+                                             .map(IldaFrame::getCopyOnWritePoints)
+                                             .orElse(new ArrayList<>());
+            for (int effectIndex = 0; effectIndex < Math.min(theEffects, theEffectSlots.length); effectIndex++)
+            {
+                if (theMatrix[sourceIndex][effectIndex])
+                {
+                    points = theEffectSlots[effectIndex].apply(sourceIndex, points);
+                }
+            }
+            theProcessedFrames.set(sourceIndex, points);
+        }
+        // For all outputs
+        List<List<IldaPoint>> outputFrames = new ArrayList<>(theOutputs);
+        for (int outputIndex = theEffects; outputIndex < theEffects + theOutputs; outputIndex++)
+        {
+            List<IldaPoint> frame = new ArrayList<>();
+            for (int sourceIndex = 0; sourceIndex < theSources.length; sourceIndex++)
+            {
+                List<IldaPoint> processedPoints = theProcessedFrames.get(sourceIndex);
+                if (theMatrix[sourceIndex][outputIndex] && !processedPoints.isEmpty())
+                {
+                    // A blanked point where the source starts, so the jump there from the previous source (or the
+                    // end of the previous frame) is blanked
+                    IldaPoint duplicateFirst = new IldaPoint(processedPoints.getFirst());
+                    duplicateFirst.setBlanked(true);
+                    frame.add(duplicateFirst);
+                    frame.addAll(processedPoints);
+                }
+            }
+            outputFrames.add(frame);
+        }
+        FrameRouter router = frameRouter;
+        if (router != null)
+        {
+            router.route(outputFrames);
+            return;
+        }
+        for (int slot = 0; slot < outputFrames.size(); slot++)
+        {
+            List<IldaPoint>    frame  = outputFrames.get(slot);
+            LaserOutputWrapper output = outputProvider.apply(slot);
+            if (frame.isEmpty())
+            {
+                // Nothing to show: keep the output going with a single blanked point, there's nothing to optimise
+                output.project(idleFrame.getCopyOnWritePoints());
+            }
+            else
+            {
+                // Every output optimises for its own laser. The output reads the frame on its own thread.
+                output.project(new CopyOnWriteArrayList<>(output.optimise(frame)));
+            }
+        }
+    }
     private       boolean                               flashMode     = true;
     // Current layout, see updateLayout()
     private int cellSize = MAX_CELL_SIZE;
@@ -235,71 +317,28 @@ public class Matrix
         sources[row].previous();
     }
 
-    public void update()
+    /**
+     * Hands the frames of the output columns to a router from now on, instead of sending them to the outputs in their
+     * slots directly.
+     */
+    public void setFrameRouter(FrameRouter frameRouter)
     {
-        // Local copies: a consistent view, even if resize() is called halfway
-        SourceWrapper[]       theSources         = sources;
-        boolean[][]           theMatrix          = matrix;
-        List<List<IldaPoint>> theProcessedFrames = processedFrames;
-        int                   theEffects         = effects;
-        int                   theOutputs         = outputs;
-        Effect[] theEffectSlots = effectSlots;
+        this.frameRouter = frameRouter;
+    }
 
-        for (SourceWrapper source : theSources)
-        {
-            Optional.ofNullable(source).map(s -> s.source).ifPresent(Source::update);
-        }
-        ProgramState state = System::currentTimeMillis;
-        for (Effect effect : theEffectSlots)
-        {
-            effect.update(state);
-        }
-        // Go over every source
-        for (int sourceIndex = 0; sourceIndex < theSources.length; sourceIndex++)
-        {
+    /**
+     * Gets the frame of every output column, every frame, and sends them on: see
+     * {@link be.cmbsoft.livecontrol.mapping.ProjectionMapper#route(List)}.
+     */
+    @FunctionalInterface
+    public interface FrameRouter
+    {
+        /**
+         * @param outputFrames one frame per output column, empty when nothing is patched to it. They're new lists,
+         *                     the router may change them.
+         */
+        void route(List<List<IldaPoint>> outputFrames);
 
-            List<IldaPoint> points = Optional.ofNullable(theSources[sourceIndex])
-                                             .map(SourceWrapper::getFrame)
-                                             .map(IldaFrame::getCopyOnWritePoints)
-                                             .orElse(new ArrayList<>());
-            for (int effectIndex = 0; effectIndex < Math.min(theEffects, theEffectSlots.length); effectIndex++)
-            {
-                if (theMatrix[sourceIndex][effectIndex])
-                {
-                    points = theEffectSlots[effectIndex].apply(sourceIndex, points);
-                }
-            }
-            theProcessedFrames.set(sourceIndex, points);
-        }
-        // For all outputs
-        for (int outputIndex = theEffects; outputIndex < theEffects + theOutputs; outputIndex++)
-        {
-            List<IldaPoint> frame = new ArrayList<>();
-            for (int sourceIndex = 0; sourceIndex < theSources.length; sourceIndex++)
-            {
-                List<IldaPoint> processedPoints = theProcessedFrames.get(sourceIndex);
-                if (theMatrix[sourceIndex][outputIndex] && !processedPoints.isEmpty())
-                {
-                    // A blanked point where the source starts, so the jump there from the previous source (or the
-                    // end of the previous frame) is blanked
-                    IldaPoint duplicateFirst = new IldaPoint(processedPoints.getFirst());
-                    duplicateFirst.setBlanked(true);
-                    frame.add(duplicateFirst);
-                    frame.addAll(processedPoints);
-                }
-            }
-            LaserOutputWrapper output = outputProvider.apply(outputIndex - theEffects);
-            if (frame.isEmpty())
-            {
-                // Nothing to show: keep the output going with a single blanked point, there's nothing to optimise
-                output.project(idleFrame.getCopyOnWritePoints());
-            }
-            else
-            {
-                // Every output optimises for its own laser. The output reads the frame on its own thread.
-                output.project(new CopyOnWriteArrayList<>(output.optimise(frame)));
-            }
-        }
     }
 
     /**

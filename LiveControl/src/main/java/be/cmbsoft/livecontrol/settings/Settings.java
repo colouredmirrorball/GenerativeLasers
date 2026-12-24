@@ -10,6 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import be.cmbsoft.ildaviewer.oscillabstract.Workspace;
 import be.cmbsoft.ildaviewer.oscillabstract.blender.BlenderHost;
 import be.cmbsoft.laseroutput.Bounds;
+import be.cmbsoft.livecontrol.mapping.MappingSettings;
 import be.cmbsoft.livecontrol.midi.MidiMapping;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -140,6 +141,8 @@ public class Settings
     private boolean artNetEnabled;
     // The address of the network to listen on; null for all networks
     private String  artNetAddress;
+    // Projection mapping: the scene, where the outputs are in it, dark zones and animation paths
+    private MappingSettings mapping = new MappingSettings();
     // Matrix size; settings files from before these existed keep the defaults
     private int matrixRows    = 8;
     private int matrixEffects = 4;
@@ -148,6 +151,16 @@ public class Settings
     public List<String> getOutputSlots()
     {
         return outputSlots;
+    }
+
+    public MappingSettings getMapping()
+    {
+        return mapping;
+    }
+
+    public void setMapping(MappingSettings mapping)
+    {
+        this.mapping = mapping == null ? new MappingSettings() : mapping;
     }
     // The effect in every effect column, by EffectType name
     private List<String> matrixEffectTypes = new ArrayList<>();

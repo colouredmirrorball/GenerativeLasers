@@ -5,6 +5,7 @@ import be.cmbsoft.livecontrol.sources.BeamSourceWrapper;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
+import be.cmbsoft.livecontrol.sources.ScenePathsSourceWrapper;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
@@ -17,7 +18,9 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
     @JsonSubTypes.Type(value = EmptySourceWrapper.EmptySourceSettings.class, name = "empty"),
     @JsonSubTypes.Type(value = IldaFolderPlayerSourceWrapper.IldaFolderPlayerSettings.class, name = "ildaFolderPlayer"),
     @JsonSubTypes.Type(value = OscillabstractSourceWrapper.OscillabstractSourceSettings.class,
-        name = "oscillabstract"),})
+        name = "oscillabstract"),
+    @JsonSubTypes.Type(value = ScenePathsSourceWrapper.ScenePathsSettings.class,
+        name = "scenePaths"),})
 public interface SourceSettings
 {
 

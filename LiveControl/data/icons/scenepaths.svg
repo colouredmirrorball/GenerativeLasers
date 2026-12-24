@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+    <!-- A projection area seen at an angle, with a comet running along a path in it: scene paths source -->
+    <polygon points="64,96 448,48 448,84 64,128"/>
+    <polygon points="64,384 448,464 448,428 64,352"/>
+    <polygon points="64,96 96,100 96,380 64,384"/>
+    <polygon points="448,48 416,52 416,460 448,464"/>
+    <polygon points="132,300 300,236 306,252 136,316"/>
+    <circle cx="336" cy="232" r="40"/>
+</svg>

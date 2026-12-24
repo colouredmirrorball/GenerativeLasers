@@ -119,6 +119,27 @@ public final class FileChooser
         }
     }
 
+    /**
+     * Like {@link #open(String, String, String, File, Consumer)}, for a file with any of several extensions (e.g. the
+     * image formats).
+     */
+    public static void openAny(String title, String description, String[] extensions, File initial,
+        Consumer<File> onChosen)
+    {
+        SwingUtilities.invokeLater(() ->
+        {
+            setSystemLookAndFeel();
+            JFileChooser chooser = new JFileChooser();
+            chooser.setDialogTitle(title);
+            chooser.setFileFilter(new FileNameExtensionFilter(description, extensions));
+            if (initial != null)
+            {
+                chooser.setCurrentDirectory(initial.isDirectory() ? initial : initial.getParentFile());
+            }
+            withOwner(owner -> choose(chooser, owner, extensions[0], false), onChosen);
+        });
+    }
+
     public static void save(String title, String description, String extension, File initial,
         Consumer<File> onChosen)
     {

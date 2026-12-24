@@ -1,5 +1,11 @@
 package be.cmbsoft.livecontrol;
 
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import java.awt.GridLayout;
 import java.io.File;
 import java.net.Inet4Address;
@@ -24,17 +30,12 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
-import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
+
+import org.apache.commons.collections4.queue.CircularFifoQueue;
+import org.jetbrains.annotations.NotNull;
 
 import be.cmbsoft.ildaviewer.FileWrapper;
 import be.cmbsoft.ildaviewer.IldaFrameWrapper;
-import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
-import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
 import be.cmbsoft.ildaviewer.ProgramState;
 import be.cmbsoft.ildaviewer.modal.Modal;
 import be.cmbsoft.ildaviewer.oscillabstract.Oscillabstract;
@@ -59,6 +60,7 @@ import be.cmbsoft.livecontrol.fx.EffectType;
 import be.cmbsoft.livecontrol.fx.OscillabstractEffect;
 import be.cmbsoft.livecontrol.fx.Parameter;
 import be.cmbsoft.livecontrol.fx.TrivialEffect;
+import be.cmbsoft.livecontrol.mapping.ProjectionMapper;
 import be.cmbsoft.livecontrol.midi.LiveMidiHost;
 import be.cmbsoft.livecontrol.midi.MidiDeviceContainer;
 import be.cmbsoft.livecontrol.midi.MidiMapper;
@@ -73,6 +75,7 @@ import be.cmbsoft.livecontrol.sources.BeamSourceWrapper;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
+import be.cmbsoft.livecontrol.sources.ScenePathsSourceWrapper;
 import be.cmbsoft.livecontrol.sources.audio.AudioProcessor;
 import be.cmbsoft.livecontrol.ui.AudioInputModal;
 import be.cmbsoft.livecontrol.ui.BeatDetectionModal;
@@ -80,6 +83,7 @@ import be.cmbsoft.livecontrol.ui.BeatPanel;
 import be.cmbsoft.livecontrol.ui.ConfirmationModal;
 import be.cmbsoft.livecontrol.ui.EffectSelectionDialog;
 import be.cmbsoft.livecontrol.ui.FileChooser;
+import be.cmbsoft.livecontrol.ui.MappingPanel;
 import be.cmbsoft.livecontrol.ui.MidiDevicesPanel;
 import be.cmbsoft.livecontrol.ui.MidiMappingPanel;
 import be.cmbsoft.livecontrol.ui.OutputAssignmentUI;
@@ -88,7 +92,6 @@ import be.cmbsoft.livecontrol.ui.RecordingsPanel;
 import be.cmbsoft.livecontrol.ui.SourceSelectionDialog;
 import be.cmbsoft.livecontrol.ui.TimeSignatureModal;
 import be.cmbsoft.livecontrol.ui.UIBuilder;
-import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 import be.cmbsoft.livecontrol.ui.UIConfig;
 import cmbsoft.cgui.actions.IAction;
 import cmbsoft.cgui.actions.UndoableAction;
@@ -100,8 +103,6 @@ import cmbsoft.cgui.widgets.GuiLinearLayout;
 import cmbsoft.cgui.widgets.GuiTabBar;
 import cmbsoft.cgui.widgets.GuiToggle;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.commons.collections4.queue.CircularFifoQueue;
-import org.jetbrains.annotations.NotNull;
 import processing.core.PApplet;
 import processing.core.PFont;
 import processing.core.PGraphics;
@@ -111,6 +112,10 @@ import processing.core.PShapeSVG;
 import processing.event.MouseEvent;
 import sojamo.drop.DropEvent;
 import sojamo.drop.SDrop;
+
+import static be.cmbsoft.ildaviewer.IldaViewer.getDefaultSettings;
+import static be.cmbsoft.ildaviewer.IldaViewer.initialiseState;
+import static be.cmbsoft.livecontrol.ui.UIBuilder.buildUI;
 
 public class LiveControl extends PApplet implements GUIContainer, EffectConfiguratorContainer
 {
@@ -158,6 +163,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
 
     // Laser processing
     private final OutputManager outputManager;
+    // Between the matrix and the lasers: the scene, mapped outputs, dark zones and test patterns
+    private final ProjectionMapper projectionMapper;
+    private       MappingPanel     mappingPanel;
     private final Matrix                          matrix;
     private final MatrixRecorder  matrixRecorder;
     // One playback toggle per recording, made as recordings are added
@@ -291,6 +299,9 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         // And the tempo clock
         beatClock = new BeatClock(settings.getBeat());
         oscState.setBeat(beatClock);
+        // The matrix hands its output frames to the projection mapper, which sends them on to the lasers
+        projectionMapper = new ProjectionMapper(settings.getMapping(), outputManager, objectMapper);
+        matrix.setFrameRouter(projectionMapper::route);
     }
 
     public static void log(String what)
@@ -349,6 +360,8 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
                 beamSourceSettings);
             case OscillabstractSourceWrapper.OscillabstractSourceSettings oscillabstractSourceSettings ->
                 oscillabstractSourceFromSettings(oscillabstractSourceSettings);
+            case ScenePathsSourceWrapper.ScenePathsSettings scenePathsSettings -> new ScenePathsSourceWrapper(
+                this).setSettings(scenePathsSettings);
             case EmptySourceWrapper.EmptySourceSettings empty -> new EmptySourceWrapper();
             case UnknownSourceSettings unknown -> new EmptySourceWrapper();
 
@@ -524,6 +537,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         outputAssignmentUI = new OutputAssignmentUI(gui, this, outputManager, UIBuilder.Tab.OUTPUTS.ordinal());
         outputConfigurationPanel = new OutputConfigurationPanel(gui, this, outputManager, outputAssignmentUI,
             UIBuilder.Tab.OUTPUTS.ordinal());
+        mappingPanel = new MappingPanel(this, projectionMapper, outputManager);
         ensureModifySourceButtons();
         refreshWorkspaceButtons(); // The sources loaded above may have brought workspaces along
         sourceSelectionDialog = new SourceSelectionDialog(this);
@@ -696,6 +710,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         {
             case DEFAULT -> drawDefault();
             case OUTPUTS -> drawOutputs();
+            case MAPPING -> mappingPanel.draw();
             case OSCILLABSTRACT -> drawOscillabstract();
             case SETTINGS -> drawSettings();
             case MIDI -> midiMappingPanel.draw();
@@ -898,6 +913,10 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         {
             midiMappingPanel.mouseWheel(event.getCount());
         }
+        if (activeTab == UIBuilder.Tab.MAPPING && oscModal == null)
+        {
+            mappingPanel.mouseWheel(event);
+        }
         // Zoom the Oscillabstract workspace around the mouse
         if (activeTab == UIBuilder.Tab.OSCILLABSTRACT && mouseInOscWorkspace() && oscModal == null)
         {
@@ -915,6 +934,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             closeSelectionDialogs();
             closeOscillabstractModal();
             midiMapper.cancelLearning();
+            projectionMapper.stopAllTestPatterns();
             outputManager.haltAll();
             //TODO: maybe also consider disabling all active effects and sources
             key = 0;
@@ -928,6 +948,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         else if (oscModal instanceof BeatDetectionModal beatModal && beatModal.isWaitingForKey())
         {
             beatModal.keyTyped(key);
+        }
+        else if (activeTab == UIBuilder.Tab.MAPPING && oscModal == null
+            && mappingPanel.keyPressed(key, keyCode, keyEvent))
+        {
+            // Used by the Mapping tab: finishing a drawing, deleting, nudging
         }
         else if (isTapKey())
         {
@@ -2044,6 +2069,15 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
     }
 
     /**
+     * Whether an action is the last one on the undo stack, so a change that goes on can extend it instead of adding
+     * another.
+     */
+    public boolean isLastAction(UndoableAction action)
+    {
+        return !actions.isEmpty() && actions.get(actions.size() - 1) == action;
+    }
+
+    /**
      * Puts an action that has already happened on the undo stack, without executing it.
      */
     public void recordAction(UndoableAction action)
@@ -2254,6 +2288,11 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
         return outputManager;
     }
 
+    public ProjectionMapper getProjectionMapper()
+    {
+        return projectionMapper;
+    }
+
     public MidiMapper getMidiMapper()
     {
         return midiMapper;
@@ -2357,6 +2396,7 @@ public class LiveControl extends PApplet implements GUIContainer, EffectConfigur
             // Always a new workspace of its own, which becomes the selected one in the Oscillabstract tab
             case OSCILLABSTRACT -> applySource(row,
                 new OscillabstractSourceWrapper(this, List.of(createWorkspace(true))));
+            case SCENE_PATHS -> applySource(row, new ScenePathsSourceWrapper(this));
             case EMPTY -> applySource(row, new EmptySourceWrapper());
         }
     }

@@ -11,6 +11,7 @@ import be.cmbsoft.livecontrol.sources.BeamSourceWrapper;
 import be.cmbsoft.livecontrol.sources.EmptySourceWrapper;
 import be.cmbsoft.livecontrol.sources.IldaFolderPlayerSourceWrapper;
 import be.cmbsoft.livecontrol.sources.OscillabstractSourceWrapper;
+import be.cmbsoft.livecontrol.sources.ScenePathsSourceWrapper;
 import processing.core.PVector;
 
 
@@ -58,6 +59,7 @@ public class SourceSelectionDialog extends SelectionDialog<SourceSelectionDialog
         AUDIO("audio", "Audio", AudioEffectsSourceWrapper.class),
         BEAMS("beams", "Beams", BeamSourceWrapper.class),
         OSCILLABSTRACT("oscillabstract", "Oscillabstract", OscillabstractSourceWrapper.class),
+        SCENE_PATHS("scenepaths", "Scene paths", ScenePathsSourceWrapper.class),
         EMPTY("empty", "Empty", EmptySourceWrapper.class);
 
         private final String icon;

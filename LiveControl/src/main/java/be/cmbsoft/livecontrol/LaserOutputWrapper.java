@@ -98,6 +98,16 @@ public class LaserOutputWrapper
         }
     }
 
+    /**
+     * The points last sent to this output, before its own corrections (intensity, bounds, ...); null before the
+     * first frame.
+     */
+    public List<IldaPoint> getLastPoints()
+    {
+        IldaFrame frame = ildaFrame;
+        return frame == null ? null : frame.getPoints();
+    }
+
     public LaserOutput getWrappedOutput()
     {
         return output;
